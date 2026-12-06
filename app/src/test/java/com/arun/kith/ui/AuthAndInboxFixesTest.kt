@@ -11,8 +11,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.model.KithUser
@@ -21,6 +23,8 @@ import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.ui.screens.AuthGateScreen
 import com.arun.kith.ui.screens.InboxScreen
+import com.arun.kith.ui.screens.MemoriesScreen
+import com.arun.kith.ui.MemoriesSegment
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
@@ -137,5 +141,78 @@ class AuthAndInboxFixesTest {
         composeTestRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         assertThat(composeTestRule.onAllNodesWithText("Love").fetchSemanticsNodes()).isEmpty()
         assertThat(composeTestRule.onAllNodesWithText("Snap Back to Arun").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun manageFriendsSheetDisplaysInlineStatusAndDisablesBlankAdd() {
+        var statusMessage by mutableStateOf<String?>(null)
+        val submitted = mutableListOf<String>()
+        val me = KithUser(
+            uid = "uid_me",
+            displayName = "Arun",
+            email = "arun@example.com",
+            friendCode = "KITH-UHEN"
+        )
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                MemoriesScreen(
+                    currentUser = me,
+                    segment = MemoriesSegment.FRIENDS,
+                    friendBubbles = emptyList(),
+                    groupBubbles = emptyList(),
+                    friends = emptyList(),
+                    selectedBubbleId = null,
+                    generatedInviteCode = "JOIN-ABC123",
+                    statusMessage = statusMessage,
+                    appearanceMode = AppearanceMode.DARK,
+                    paletteStyle = PaletteStyle.PASTEL_PURPLE,
+                    hapticsEnabled = false,
+                    isFirebaseConfigured = true,
+                    isCheckingUpdate = false,
+                    updateStatus = null,
+                    onSelectSegment = {},
+                    onOpenBubble = {},
+                    onOpenSnap = {},
+                    onCreateInviteCode = {},
+                    onAddFriend = { code ->
+                        submitted += code
+                        statusMessage = "No allowlisted friend found for $code"
+                    },
+                    onAcceptFriendRequest = {},
+                    onDeclineFriendRequest = {},
+                    onRemoveFriend = {},
+                    onSetFriendPassphrase = { _, _ -> },
+                    onCreateGroup = { _, _ -> },
+                    onConnectGoogleDrive = {},
+                    onDisconnectGoogleDrive = {},
+                    onSetAppearanceMode = {},
+                    onSetPaletteStyle = {},
+                    onSetHapticsEnabled = {},
+                    onCheckForUpdate = {},
+                    onInstallUpdate = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("Manage Friends").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Add").assertIsNotEnabled()
+
+        composeTestRule.onNodeWithText("Copy JOIN-ABC123")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Copied JOIN-ABC123").assertExists()
+
+        composeTestRule.onNode(hasSetTextAction()).performTextInput("KITH-EUKXNX")
+        composeTestRule.onNodeWithText("Add").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+
+        assertThat(submitted).containsExactly("KITH-EUKXNX")
+        composeTestRule.onNodeWithText("No allowlisted friend found for KITH-EUKXNX").assertExists()
     }
 }
