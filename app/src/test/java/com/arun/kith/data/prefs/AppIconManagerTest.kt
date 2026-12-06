@@ -12,11 +12,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.arun.kith.KithRoot
 import com.arun.kith.crypto.InMemoryFriendVault
 import com.arun.kith.crypto.KithEnvelopeCrypto
+import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
+import com.arun.kith.ui.screens.AuthGateScreen
 import com.arun.kith.ui.theme.AppearanceMode
+import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -142,5 +148,38 @@ class AppIconManagerTest {
 
         composeTestRule.onNodeWithText("Warm Linen").assertIsSelected()
         assertThat(AppIconManager.currentIcon(context)).isEqualTo(AppIconOption.LINEN)
+    }
+
+    @Test
+    fun authGateDisplaysSelectedAppIconDuringLoadingAndSignIn() {
+        var currentIcon by mutableStateOf(AppIconOption.DEFAULT)
+        var currentAuth by mutableStateOf<AuthState>(AuthState.Loading)
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.LIGHT, PaletteStyle.PASTEL_PURPLE) {
+                AuthGateScreen(
+                    authState = currentAuth,
+                    isFirebaseConfigured = true,
+                    statusMessage = null,
+                    appIcon = currentIcon,
+                    onGoogleIdToken = {},
+                    onRedeemInviteCode = {},
+                    onRetry = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Checking your invite").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(AppIconOption.LINEN.label).assertIsDisplayed()
+
+        composeTestRule.runOnUiThread {
+            currentIcon = AppIconOption.POLAROIDS
+            currentAuth = AuthState.SignedOut
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Welcome to Kith").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(AppIconOption.POLAROIDS.label).assertIsDisplayed()
     }
 }

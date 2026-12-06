@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,6 +51,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.arun.kith.data.model.AuthState
+import com.arun.kith.data.prefs.AppIconOption
+import com.arun.kith.ui.AppIconBadge
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
@@ -61,6 +62,7 @@ fun AuthGateScreen(
     authState: AuthState,
     isFirebaseConfigured: Boolean,
     statusMessage: String?,
+    appIcon: AppIconOption = AppIconOption.DEFAULT,
     onGoogleIdToken: (String) -> Unit,
     onRedeemInviteCode: (String) -> Unit,
     onRetry: () -> Unit,
@@ -117,7 +119,7 @@ fun AuthGateScreen(
                         .widthIn(max = 440.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AuthBrandHeader(authState)
+                    AuthBrandHeader(authState = authState, appIcon = appIcon)
 
                     Spacer(modifier = Modifier.height(28.dp))
 
@@ -186,24 +188,31 @@ fun AuthGateScreen(
 }
 
 @Composable
-private fun AuthBrandHeader(authState: AuthState) {
-    Surface(
-        modifier = Modifier.size(84.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.primaryContainer
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (authState is AuthState.InviteRequired) {
-                    Icons.Rounded.Lock
-                } else {
-                    Icons.Rounded.PhotoCamera
-                },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(42.dp)
-            )
+private fun AuthBrandHeader(
+    authState: AuthState,
+    appIcon: AppIconOption
+) {
+    if (authState is AuthState.InviteRequired) {
+        Surface(
+            modifier = Modifier.size(84.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(42.dp)
+                )
+            }
         }
+    } else {
+        AppIconBadge(
+            option = appIcon,
+            size = 84.dp,
+            cornerRadius = 24.dp
+        )
     }
     Spacer(modifier = Modifier.height(16.dp))
     Text(
