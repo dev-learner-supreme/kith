@@ -19,7 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -1078,13 +1081,13 @@ class KithVisualAuditTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Front").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("PiP").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
-        assertThat(changes).containsExactly(CaptureMode.FRONT)
+        assertThat(changes).containsExactly(CaptureMode.BOTH)
 
-        composeTestRule.onNodeWithText("Both").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("PiP").performClick()
         composeTestRule.waitForIdle()
-        assertThat(changes).containsExactly(CaptureMode.FRONT, CaptureMode.BOTH)
+        assertThat(changes).containsExactly(CaptureMode.BOTH, CaptureMode.REAR)
     }
 
     @Test
@@ -1249,6 +1252,130 @@ class KithVisualAuditTest {
         composeTestRule.onNodeWithText("Find friends").performClick()
 
         assertThat(opened).isTrue()
+    }
+
+    @Test
+    fun pipToggleFromFrontPreservesFrontCameraAndSwitchCameraWorksInPip() {
+        var mode by mutableStateOf(CaptureMode.FRONT)
+        var primaryFront by mutableStateOf(true)
+        var toggleCalls = 0
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                AuditSurface {
+                    CameraScreen(
+                        draft = CameraDraftState(primaryFront = primaryFront),
+                        friends = emptyList(),
+                        groups = emptyList(),
+                        driveConnected = true,
+                        onOpenDriveSettings = {},
+                        onMediaTypeChange = {},
+                        onToggleCamera = {
+                            toggleCalls++
+                            primaryFront = !primaryFront
+                        },
+                        onSetPrimaryFront = { primaryFront = it },
+                        onTogglePipCorner = {},
+                        onConcurrentSupportDetected = {},
+                        onCaptionChange = {},
+                        onCaptionDesignChange = {},
+                        onMediaCaptured = { _, _, _ -> },
+                        onCaptureError = {},
+                        onDiscard = {},
+                        onSend = { _, _ -> },
+                        captureMode = mode,
+                        onCaptureModeChange = { mode = it }
+                    )
+                }
+            }
+        }
+
+        // Turning PiP on from Front keeps Front as the primary camera.
+        composeTestRule.onNodeWithText("PiP").performClick()
+        composeTestRule.waitForIdle()
+        assertThat(mode).isEqualTo(CaptureMode.BOTH)
+        assertThat(primaryFront).isTrue()
+
+        // Switch camera in PiP mode flips primaryFront instead of no-oping.
+        composeTestRule.onNodeWithContentDescription("Switch camera").performClick()
+        composeTestRule.waitForIdle()
+        assertThat(toggleCalls).isEqualTo(1)
+        assertThat(primaryFront).isFalse()
+
+        // Turning PiP off lands on Rear because primaryFront was flipped to false.
+        composeTestRule.onNodeWithText("PiP").performClick()
+        composeTestRule.waitForIdle()
+        assertThat(mode).isEqualTo(CaptureMode.REAR)
+    }
+
+    @Test
+    fun memoryBubbleDetailClosesOnSystemBack() {
+        var selectedBubbleId by mutableStateOf<String?>("bubble_ria")
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        val bubble = com.arun.kith.data.model.MemoryBubble(
+            id = "bubble_ria",
+            title = "You & Ria",
+            isGroup = false,
+            participantNames = listOf("You", "Ria"),
+            snapCount = 0,
+            latestSnapAtEpochMs = null,
+            latestCaption = "",
+            snaps = emptyList()
+        )
+        composeTestRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                MemoriesScreen(
+                    currentUser = KithUser(
+                        uid = "uid_me",
+                        displayName = "Me",
+                        email = "me@example.com",
+                        friendCode = "KITH-4829"
+                    ),
+                    segment = MemoriesSegment.FRIENDS,
+                    friendBubbles = listOf(bubble),
+                    groupBubbles = emptyList(),
+                    friends = emptyList(),
+                    selectedBubbleId = selectedBubbleId,
+                    generatedInviteCode = null,
+                    appearanceMode = AppearanceMode.DARK,
+                    paletteStyle = PaletteStyle.PASTEL_PURPLE,
+                    hapticsEnabled = true,
+                    isFirebaseConfigured = true,
+                    isCheckingUpdate = false,
+                    updateStatus = null,
+                    onSelectSegment = {},
+                    onOpenBubble = { selectedBubbleId = it },
+                    onOpenSnap = {},
+                    onCreateInviteCode = {},
+                    onAddFriend = {},
+                    onAcceptFriendRequest = {},
+                    onDeclineFriendRequest = {},
+                    onRemoveFriend = {},
+                    onSetFriendPassphrase = { _, _ -> },
+                    onCreateGroup = { _, _ -> },
+                    onConnectGoogleDrive = {},
+                    onDisconnectGoogleDrive = {},
+                    onSetAppearanceMode = {},
+                    onSetPaletteStyle = {},
+                    onSetHapticsEnabled = {},
+                    onCheckForUpdate = {},
+                    onInstallUpdate = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("You & Ria").assertIsDisplayed()
+        composeTestRule.runOnIdle { dispatcher?.onBackPressed() }
+        composeTestRule.waitForIdle()
+        assertThat(selectedBubbleId).isNull()
+    }
+
+    @Test
+    fun manageFriendsPasswordSaveIsDisabledWhenBlank() {
+        assertThat(com.arun.kith.ui.screens.isFriendPassphraseValid("")).isFalse()
+        assertThat(com.arun.kith.ui.screens.isFriendPassphraseValid("   ")).isFalse()
+        assertThat(com.arun.kith.ui.screens.isFriendPassphraseValid("secret")).isTrue()
     }
 
     @Composable

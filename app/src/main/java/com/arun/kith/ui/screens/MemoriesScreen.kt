@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -12,6 +13,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +63,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -88,6 +99,7 @@ import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.MemoryBubble
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.ui.MemoriesSegment
+import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.rememberKithHaptics
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.PaletteStyle
@@ -132,9 +144,11 @@ fun MemoriesScreen(
 ) {
     var showFriendsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    BackHandler(enabled = showSettingsSheet) { showSettingsSheet = false }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
 
     val selectedBubble = (friendBubbles + groupBubbles).firstOrNull { it.id == selectedBubbleId }
+    BackHandler(enabled = selectedBubble != null) { onOpenBubble(null) }
 
     if (selectedBubble != null) {
         MemoryBubbleDetailView(
@@ -282,7 +296,17 @@ fun MemoriesScreen(
         )
     }
 
-    if (showSettingsSheet) {
+    AnimatedVisibility(
+        visible = showSettingsSheet,
+        enter = slideInVertically(
+            initialOffsetY = { it },
+            animationSpec = KithMotion.page()
+        ),
+        exit = slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = KithMotion.page()
+        )
+    ) {
         SettingsAndUpdateSheet(
             currentUser = currentUser,
             appearanceMode = appearanceMode,
@@ -541,7 +565,6 @@ private fun ManageFriendsSheet(
     }
     var codeInput by remember { mutableStateOf("") }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
-    var passphraseText by remember { mutableStateOf("") }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -767,47 +790,61 @@ private fun ManageFriendsSheet(
 
     val target = passphraseTarget
     if (target != null) {
-        AlertDialog(
-            onDismissRequest = {
+        FriendPassphraseDialog(
+            friendName = target.displayName,
+            onSave = { passphrase ->
+                onSetFriendPassphrase(target.uid, passphrase)
                 passphraseTarget = null
-                passphraseText = ""
             },
-            title = { Text("Encryption password for ${target.displayName}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Stored only in Android Keystore on this phone. Share this password directly with ${target.displayName} so they can decrypt snaps you send.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedTextField(
-                        value = passphraseText,
-                        onValueChange = { passphraseText = it },
-                        singleLine = true,
-                        label = { Text("Shared password") }
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSetFriendPassphrase(target.uid, passphraseText)
-                        passphraseTarget = null
-                        passphraseText = ""
-                    }
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    passphraseTarget = null
-                    passphraseText = ""
-                }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { passphraseTarget = null }
         )
     }
+}
+
+internal fun isFriendPassphraseValid(passphrase: String): Boolean = passphrase.isNotBlank()
+
+@Composable
+internal fun FriendPassphraseDialog(
+    friendName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var passphraseText by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Encryption password for $friendName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Stored only in Android Keystore on this phone. Share this password directly with $friendName so they can decrypt snaps you send.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = passphraseText,
+                    onValueChange = { passphraseText = it },
+                    singleLine = true,
+                    label = { Text("Shared password") }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isFriendPassphraseValid(passphraseText)) {
+                        onSave(passphraseText)
+                    }
+                },
+                enabled = isFriendPassphraseValid(passphraseText)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -833,10 +870,12 @@ private fun SettingsAndUpdateSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var driveError by remember { mutableStateOf<String?>(null) }
+    var isConnectingDrive by remember { mutableStateOf(false) }
 
     val driveConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
+        isConnectingDrive = false
         when (val outcome = GoogleDriveAuthHelper.handleConsentResult(
             context,
             activityResult.resultCode,
@@ -853,45 +892,44 @@ private fun SettingsAndUpdateSheet(
         }
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetGesturesEnabled = false,
-        dragHandle = null
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        val sheetMaxHeight = with(LocalDensity.current) {
-            LocalWindowInfo.current.containerSize.height.toDp() * 0.92f
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = sheetMaxHeight)
-                .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Settings",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = "Settings",
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = onDismiss) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(20.dp)
+                ) {
                     Text("Close")
                 }
             }
 
             // Appearance card (Light / Dark / System + Lavender / Dynamic)
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
             ) {
                 Column(
                     modifier = Modifier
@@ -899,40 +937,32 @@ private fun SettingsAndUpdateSheet(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        AppearanceMode.entries.forEach { mode ->
-                            SegmentTab(
-                                label = mode.label,
+                    Text("Appearance", style = MaterialTheme.typography.titleLarge)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AppearanceMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
                                 selected = appearanceMode == mode,
                                 onClick = { onSetAppearanceMode(mode) },
-                                modifier = Modifier.weight(1f)
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = AppearanceMode.entries.size
+                                ),
+                                label = { Text(mode.label) }
                             )
                         }
                     }
 
                     Text("Color Theme", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PaletteStyle.entries.forEach { style ->
-                            SegmentTab(
-                                label = style.label,
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        PaletteStyle.entries.forEachIndexed { index, style ->
+                            SegmentedButton(
                                 selected = paletteStyle == style,
                                 onClick = { onSetPaletteStyle(style) },
-                                modifier = Modifier.weight(1f)
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = PaletteStyle.entries.size
+                                ),
+                                label = { Text(style.label) }
                             )
                         }
                     }
@@ -953,9 +983,10 @@ private fun SettingsAndUpdateSheet(
             }
 
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
             ) {
                 Row(
                     modifier = Modifier
@@ -966,7 +997,7 @@ private fun SettingsAndUpdateSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Haptics", style = MaterialTheme.typography.titleMedium)
+                        Text("Haptics", style = MaterialTheme.typography.titleLarge)
                         Text(
                             text = "Subtle feedback for navigation, capture and sending.",
                             style = MaterialTheme.typography.labelMedium,
@@ -981,9 +1012,10 @@ private fun SettingsAndUpdateSheet(
             }
 
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
             ) {
                 Column(
                     modifier = Modifier
@@ -997,7 +1029,7 @@ private fun SettingsAndUpdateSheet(
                         } else {
                             "Connect Your Google Drive"
                         },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = if (currentUser.driveConnected) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -1036,9 +1068,11 @@ private fun SettingsAndUpdateSheet(
                                 if (!isFirebaseConfigured) {
                                     onConnectGoogleDrive("local-preview-drive-token")
                                 } else {
+                                    isConnectingDrive = true
                                     scope.launch {
                                         when (val outcome = GoogleDriveAuthHelper.requestDriveAccess(context)) {
                                             is DriveAuthOutcome.Authorized -> {
+                                                isConnectingDrive = false
                                                 driveError = null
                                                 onConnectGoogleDrive(outcome.accessToken)
                                             }
@@ -1046,24 +1080,27 @@ private fun SettingsAndUpdateSheet(
                                                 driveConsentLauncher.launch(outcome.intentSenderRequest)
                                             }
                                             is DriveAuthOutcome.Failed -> {
+                                                isConnectingDrive = false
                                                 driveError = outcome.message
                                             }
                                         }
                                     }
                                 }
                             },
+                            enabled = !isConnectingDrive,
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("Connect My Google Drive")
+                            Text(if (isConnectingDrive) "Connecting..." else "Connect My Google Drive")
                         }
                     }
                 }
             }
 
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
             ) {
                 Column(
                     modifier = Modifier
@@ -1076,7 +1113,7 @@ private fun SettingsAndUpdateSheet(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "App Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleLarge
                         )
                     }
                     Text(

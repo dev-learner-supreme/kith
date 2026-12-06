@@ -13,8 +13,9 @@ to babysit.
 Most social apps are built to keep you scrolling. Kith is built to get you out of it. Open the app,
 capture something, send it to a friend or a group, close the app. That is the whole loop.
 
-- One photo from the rear camera, the front camera, or both. An explicit Rear / Front / Both selector
-  sits under the mode pills; Rear is the default, so a selfie is never forced. The choice is remembered.
+- One photo from the rear camera, the front camera, or both. Rear is the default so a selfie is
+  never forced; a camera-switch button flips lenses and a centered PiP chip toggles dual-camera
+  capture. The choice is remembered.
 - Both uses CameraX concurrent mode, with an automatic sequential fallback on phones that cannot run
   both cameras at once.
 - Pinch the viewfinder to zoom; the zoom is applied to both lenses in Both mode.

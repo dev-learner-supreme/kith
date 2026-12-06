@@ -26,6 +26,15 @@ object KithMotion {
         stiffness = SPATIAL_STIFFNESS
     )
 
+    /**
+     * Full-screen pages: the same spring feel with no overshoot, so a page that
+     * is touched mid-animation settles instead of wobbling.
+     */
+    fun <T> page(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
     /** Colour and alpha changes: firm and non-bouncy so they do not shimmer. */
     fun <T> effects(): FiniteAnimationSpec<T> = spring(
         dampingRatio = EFFECT_DAMPING,
