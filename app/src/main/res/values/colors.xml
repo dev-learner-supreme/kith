@@ -2,4 +2,5 @@
 <resources>
     <color name="kith_window_background">#FAF8FD</color>
     <color name="kith_window_accent">#7357B8</color>
+    <color name="ic_launcher_background">#D0BCFF</color>
 </resources>

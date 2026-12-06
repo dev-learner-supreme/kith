@@ -30,7 +30,17 @@
       invite-only access, friendships, and friend groups.
     </p>
 
-    <h2>2. Google Drive Usage (<code>drive.file</code>)</h2>
+    <h2>2. Crash and Error Reports</h2>
+    <p>
+      If Kith crashes or a background action fails, the app stores a short diagnostic report on
+      your device and uploads it to a write-only Cloud Firestore collection. A report contains the
+      app version, Android version, device model, the error and stack trace, and the last few
+      in-app actions (for example "camera opened"). Email addresses are removed before upload.
+      Photos, videos, captions, friendship passwords and Google credentials are never included.
+      The app cannot read this collection back.
+    </p>
+
+    <h2>3. Google Drive Usage (<code>drive.file</code>)</h2>
     <p>
       If you connect Google Drive, Kith requests only the non-sensitive
       <code>https://www.googleapis.com/auth/drive.file</code> scope. Kith creates a single
@@ -39,21 +49,21 @@
       Google Drive.
     </p>
 
-    <h2>3. End-to-End Media Encryption</h2>
+    <h2>4. End-to-End Media Encryption</h2>
     <p>
       Snaps, 3-second clips, and captions are encrypted on your device using AES-256-GCM before
       upload to Google Drive. Per-friend passphrases are stored locally on your device using Android
       Keystore and are never uploaded to Firebase or Google Drive.
     </p>
 
-    <h2>4. Data Sharing and Retention</h2>
+    <h2>5. Data Sharing and Retention</h2>
     <p>
       Kith does not sell user data, display ads, or share data with third-party analytics or data
       brokers. You may remove friends at any time inside the app, disconnect Google Drive, or delete
       your <code>Kith/</code> folder directly from Google Drive.
     </p>
 
-    <h2>5. Contact</h2>
+    <h2>6. Contact</h2>
     <p>
       For privacy or account deletion requests, open an issue at <a href="https://github.com/dev-learner-supreme/kith/issues">Kith support</a>.
     </p>
