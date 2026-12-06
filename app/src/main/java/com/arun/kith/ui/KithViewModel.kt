@@ -79,8 +79,12 @@ data class KithUiState(
 class KithViewModel(
     private val repository: KithRepository,
     private val themePreferences: ThemePreferences? = null,
-    private val updater: GitHubReleaseUpdater = GitHubReleaseUpdater()
+    private val updater: GitHubReleaseUpdater = GitHubReleaseUpdater(),
+    private val updateChecker: suspend (String, Int) -> UpdateCheckResult =
+        { url, code -> updater.checkForUpdate(url, code) }
 ) : ViewModel() {
+
+    private var autoUpdateCheckStarted = false
 
     val authState: StateFlow<AuthState> = repository.authState
     val friends: StateFlow<List<Friend>> = repository.friends
@@ -482,12 +486,18 @@ class KithViewModel(
         viewModelScope.launch { repository.signOut() }
     }
 
-    fun checkForAppUpdate() {
+    fun maybeAutoCheckForUpdates() {
+        if (autoUpdateCheckStarted) return
+        autoUpdateCheckStarted = true
+        checkForAppUpdate(showErrors = false)
+    }
+
+    fun checkForAppUpdate(showErrors: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingUpdate = true) }
-            val result = updater.checkForUpdate(
-                versionJsonUrl = BuildConfig.RELEASES_VERSION_URL,
-                currentVersionCode = BuildConfig.VERSION_CODE
+            val result = updateChecker(
+                BuildConfig.RELEASES_VERSION_URL,
+                BuildConfig.VERSION_CODE
             )
             _uiState.update {
                 it.copy(
@@ -496,7 +506,8 @@ class KithViewModel(
                     statusMessage = when (result) {
                         is UpdateCheckResult.UpToDate -> "You are on the latest version (${BuildConfig.VERSION_NAME})"
                         is UpdateCheckResult.UpdateAvailable -> "Update ${result.manifest.versionName} available"
-                        is UpdateCheckResult.Error -> result.message
+                        is UpdateCheckResult.Error ->
+                            if (showErrors) result.message else null
                     }
                 )
             }

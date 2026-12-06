@@ -48,11 +48,15 @@ import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.prefs.CameraPreferences
+import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.ui.KithHapticsProvider
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.KithTab
+import com.arun.kith.ui.UpdatePromptDialog
+import com.arun.kith.ui.shouldPromptForUpdate
+import com.arun.kith.update.UpdateCheckResult
 import com.arun.kith.ui.KithViewModel
 import com.arun.kith.ui.rememberKithHaptics
 import com.arun.kith.ui.screens.AuthGateScreen
@@ -100,6 +104,10 @@ fun KithRoot(
     var captureMode by remember {
         mutableStateOf(cameraPreferences.captureMode())
     }
+    val updatePreferences = remember(context) { UpdatePreferences(context) }
+    var skippedUpdateCode by remember {
+        mutableStateOf(updatePreferences.skippedVersionCode())
+    }
     val viewModel: KithViewModel = viewModel(
         factory = KithViewModel.Factory(repository, themePreferences)
     )
@@ -141,6 +149,11 @@ fun KithRoot(
                     if (uid == null) "auth:signed-out" else "auth:ready"
                 )
             }
+            LaunchedEffect(authState is AuthState.Ready) {
+                if (authState is AuthState.Ready && viewModel.isFirebaseConfigured) {
+                    viewModel.maybeAutoCheckForUpdates()
+                }
+            }
             when (val auth = authState) {
         AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired,
         is AuthState.Offline -> {
@@ -159,6 +172,22 @@ fun KithRoot(
                 Diagnostics.breadcrumb("tab:${uiState.activeTab.name}")
             }
             val unreadCount = snaps.count { !it.viewedByMe && it.senderUid != auth.user.uid }
+            val availableManifest = (
+                uiState.updateStatus as? UpdateCheckResult.UpdateAvailable
+            )?.manifest
+            if (availableManifest != null && shouldPromptForUpdate(uiState.updateStatus, skippedUpdateCode)) {
+                UpdatePromptDialog(
+                    manifest = availableManifest,
+                    busy = uiState.isCheckingUpdate,
+                    onInstall = {
+                        viewModel.downloadUpdate(context, availableManifest)
+                    },
+                    onDismiss = {
+                        skippedUpdateCode = availableManifest.versionCode
+                        updatePreferences.skipVersion(availableManifest.versionCode)
+                    }
+                )
+            }
             val density = LocalDensity.current
             val navigationInset = with(density) {
                 WindowInsets.navigationBars.getBottom(this).toDp()
