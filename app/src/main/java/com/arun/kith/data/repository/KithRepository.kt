@@ -16,6 +16,7 @@ import com.arun.kith.data.cache.AndroidKeystoreSnapCache
 import com.arun.kith.data.cache.InMemorySnapCache
 import com.arun.kith.data.cache.SnapCache
 import com.arun.kith.data.drive.DriveConnectionPrefs
+import com.arun.kith.data.drive.DriveHttpException
 import com.arun.kith.data.drive.GoogleDriveAuthHelper
 import com.arun.kith.data.drive.GoogleDriveStorageClient
 import com.arun.kith.data.model.AuthState
@@ -43,6 +44,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -611,6 +613,8 @@ class FirebaseKithRepository(
 
     private var rawIncomingSnaps: List<SnapItem> = emptyList()
     private var rawOutgoingSnaps: List<SnapItem> = emptyList()
+    private val viewedSnapIds = ConcurrentHashMap.newKeySet<String>()
+    private val checkedKeyReadSnapIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _authState = MutableStateFlow<AuthState>(
         if (isFirebaseConfigured && auth.currentUser != null) AuthState.Loading else AuthState.SignedOut
@@ -739,6 +743,10 @@ class FirebaseKithRepository(
         detachListeners()
         snapCache.clear()
         cachedDriveToken = null
+        rawIncomingSnaps = emptyList()
+        rawOutgoingSnaps = emptyList()
+        viewedSnapIds.clear()
+        checkedKeyReadSnapIds.clear()
         if (isFirebaseConfigured) {
             auth.signOut()
         }
@@ -1021,7 +1029,6 @@ class FirebaseKithRepository(
         check(isFirebaseConfigured) { "Firebase is not configured yet" }
         val user = (authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
         val driveToken = resolveFreshDriveToken(user)
-            ?: error("Connect your Google Drive in Memories -> Settings first")
 
         val resolvedGroup = groupId?.let { id -> _groups.value.firstOrNull { it.id == id } }
         val resolvedRecipients = (resolvedGroup?.memberUids?.filter { it != user.uid } ?: recipientFriendUids)
@@ -1060,24 +1067,17 @@ class FirebaseKithRepository(
         val encrypted = crypto.encryptSnapBundle(bundle, secrets)
         val uuidName = "${UUID.randomUUID()}.bin"
 
-        val uploaded = try {
+        val uploaded = executeDriveUploadWithRefresh(
+            initialToken = driveToken,
+            requestFreshToken = { GoogleDriveAuthHelper.requestDriveAccess(appContext) },
+            onTokenRefreshed = { fresh -> cachedDriveToken = fresh },
+            onNeedsConsent = { markDriveNeedsReconnect(user) }
+        ) { token ->
             driveClient.uploadToUserDrive(
-                accessToken = driveToken,
+                accessToken = token,
                 encryptedBytes = encrypted.encryptedBlob,
                 uuidFileName = uuidName
             ).getOrThrow()
-        } catch (err: Throwable) {
-            // If cached access token expired, silently refresh once and retry.
-            val refreshed = refreshDriveTokenSilently()
-            if (refreshed != null && refreshed != driveToken) {
-                driveClient.uploadToUserDrive(
-                    accessToken = refreshed,
-                    encryptedBytes = encrypted.encryptedBlob,
-                    uuidFileName = uuidName
-                ).getOrThrow()
-            } else {
-                throw err
-            }
         }
 
         val snapDoc = firestore.collection("snaps").document()
@@ -1217,6 +1217,9 @@ class FirebaseKithRepository(
     override suspend fun markSnapViewed(snapId: String) {
         if (!isFirebaseConfigured) return
         val uid = auth.currentUser?.uid ?: return
+        if (viewedSnapIds.add(snapId)) {
+            mergeAndRecomputeSnaps(uid)
+        }
         runCatching {
             firestore.collection("snaps").document(snapId)
                 .collection("keys").document(uid)
@@ -1282,6 +1285,7 @@ class FirebaseKithRepository(
                 if (snapshot == null) return@addSnapshotListener
                 rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
                 mergeAndRecomputeSnaps(uid)
+                syncIncomingViewedState(uid, rawIncomingSnaps)
             }
 
         registrations += firestore.collection("snaps")
@@ -1337,12 +1341,32 @@ class FirebaseKithRepository(
         )
     }
 
+    private fun syncIncomingViewedState(uid: String, incoming: List<SnapItem>) {
+        incoming.forEach { snap ->
+            if (snap.id in viewedSnapIds || !checkedKeyReadSnapIds.add(snap.id)) return@forEach
+            scope.launch {
+                val viewedAt = runCatching {
+                    firestore.collection("snaps").document(snap.id)
+                        .collection("keys").document(uid)
+                        .get().await()
+                        .getLong("viewedAtEpochMs")
+                }.getOrElse {
+                    checkedKeyReadSnapIds.remove(snap.id)
+                    return@launch
+                }
+                if (viewedAt != null && viewedSnapIds.add(snap.id)) {
+                    mergeAndRecomputeSnaps(uid)
+                }
+            }
+        }
+    }
+
     private fun mergeAndRecomputeSnaps(uid: String) {
-        val merged = (rawIncomingSnaps + rawOutgoingSnaps)
-            .associateBy { it.id }
-            .values
-            .sortedByDescending { it.createdAtEpochMs }
-        _snaps.value = merged
+        _snaps.value = mergeSnapLists(
+            incoming = rawIncomingSnaps,
+            outgoing = rawOutgoingSnaps,
+            viewedIds = viewedSnapIds
+        )
         recomputeMemories(uid)
     }
 
@@ -1369,19 +1393,32 @@ class FirebaseKithRepository(
         snapCache.write(snapId, bundleBytes)
     }
 
-    private suspend fun resolveFreshDriveToken(user: KithUser): String? {
+    private suspend fun resolveFreshDriveToken(user: KithUser): String {
         cachedDriveToken?.let { return it }
-        if (!user.driveConnected && !drivePrefs.isDriveConnected(user.uid)) return null
-        return refreshDriveTokenSilently()
-    }
-
-    private suspend fun refreshDriveTokenSilently(): String? {
+        if (!user.driveConnected && !drivePrefs.isDriveConnected(user.uid)) {
+            error("Connect your Google Drive in Memories -> Settings first")
+        }
         return when (val outcome = GoogleDriveAuthHelper.requestDriveAccess(appContext)) {
             is DriveAuthOutcome.Authorized -> {
                 cachedDriveToken = outcome.accessToken
                 outcome.accessToken
             }
-            is DriveAuthOutcome.NeedsConsent, is DriveAuthOutcome.Failed -> null
+            is DriveAuthOutcome.NeedsConsent -> {
+                markDriveNeedsReconnect(user)
+                error("Google Drive permission expired. Reconnect Google Drive in Memories -> Settings.")
+            }
+            is DriveAuthOutcome.Failed -> {
+                error("Could not refresh Google Drive access: ${outcome.message}")
+            }
+        }
+    }
+
+    private fun markDriveNeedsReconnect(user: KithUser) {
+        cachedDriveToken = null
+        drivePrefs.clearConnected(user.uid)
+        val current = (_authState.value as? AuthState.Ready)?.user
+        if (current != null && current.uid == user.uid && current.driveConnected) {
+            _authState.value = AuthState.Ready(current.copy(driveConnected = false))
         }
     }
 
@@ -1401,6 +1438,51 @@ class FirebaseKithRepository(
                     .getOrDefault(snap.pipCorner)
             )
         }.getOrNull()
+    }
+}
+
+internal fun mergeSnapLists(
+    incoming: List<SnapItem>,
+    outgoing: List<SnapItem>,
+    viewedIds: Set<String>
+): List<SnapItem> {
+    val resolvedIncoming = incoming.map { snap ->
+        if (snap.id in viewedIds && !snap.viewedByMe) snap.copy(viewedByMe = true) else snap
+    }
+    val resolvedOutgoing = outgoing.map { snap ->
+        if (!snap.viewedByMe) snap.copy(viewedByMe = true) else snap
+    }
+    return (resolvedIncoming + resolvedOutgoing)
+        .associateBy { it.id }
+        .values
+        .sortedByDescending { it.createdAtEpochMs }
+}
+
+internal suspend fun <T> executeDriveUploadWithRefresh(
+    initialToken: String,
+    requestFreshToken: suspend () -> DriveAuthOutcome,
+    onTokenRefreshed: (String) -> Unit,
+    onNeedsConsent: () -> Unit,
+    upload: suspend (String) -> T
+): T {
+    return try {
+        upload(initialToken)
+    } catch (err: DriveHttpException) {
+        if (err.statusCode != 401) throw err
+        when (val outcome = requestFreshToken()) {
+            is DriveAuthOutcome.Authorized -> {
+                if (outcome.accessToken == initialToken) throw err
+                onTokenRefreshed(outcome.accessToken)
+                upload(outcome.accessToken)
+            }
+            is DriveAuthOutcome.NeedsConsent -> {
+                onNeedsConsent()
+                error("Google Drive permission expired. Reconnect Google Drive in Memories -> Settings.")
+            }
+            is DriveAuthOutcome.Failed -> {
+                error("Could not refresh Google Drive access: ${outcome.message}")
+            }
+        }
     }
 }
 

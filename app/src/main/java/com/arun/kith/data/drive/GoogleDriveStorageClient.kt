@@ -15,6 +15,11 @@ data class DriveUploadResult(
     val fileName: String
 )
 
+class DriveHttpException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message)
+
 private data class DriveFileMetadataResponse(
     val id: String?,
     val name: String?
@@ -75,7 +80,10 @@ class GoogleDriveStorageClient(
 
             val sessionUrl = client.newCall(initRequest).execute().use { response ->
                 if (!response.isSuccessful) {
-                    error("Failed to initiate BYO Drive upload: HTTP ${response.code}")
+                    throw DriveHttpException(
+                        response.code,
+                        "Failed to initiate BYO Drive upload: HTTP ${response.code}"
+                    )
                 }
                 response.header("Location")
                     ?: error("Missing resumable Location header from Google Drive")
@@ -89,7 +97,10 @@ class GoogleDriveStorageClient(
 
             val fileId = client.newCall(uploadReq).execute().use { response ->
                 if (!response.isSuccessful) {
-                    error("Drive upload failed: HTTP ${response.code}")
+                    throw DriveHttpException(
+                        response.code,
+                        "Drive upload failed: HTTP ${response.code}"
+                    )
                 }
                 val parsed = gson.fromJson(
                     response.body?.string().orEmpty(),
@@ -115,6 +126,7 @@ class GoogleDriveStorageClient(
      */
     suspend fun downloadEncryptedBlob(driveFileId: String): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
+            require(driveFileId.isNotBlank()) { "Missing Drive file id" }
             val request = Request.Builder()
                 .url("https://drive.google.com/uc?export=download&id=$driveFileId")
                 .get()
@@ -122,9 +134,20 @@ class GoogleDriveStorageClient(
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    error("Drive download failed: HTTP ${response.code}")
+                    throw DriveHttpException(
+                        response.code,
+                        "Drive download failed: HTTP ${response.code}"
+                    )
                 }
-                response.body?.bytes() ?: error("Empty response from Drive")
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (contentType.startsWith("text/html")) {
+                    error("Google Drive returned an HTML page instead of the encrypted snap")
+                }
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (bytes.isEmpty()) {
+                    error("Empty response from Drive")
+                }
+                bytes
             }
         }
     }
@@ -140,14 +163,18 @@ class GoogleDriveStorageClient(
             .build()
 
         client.newCall(listReq).execute().use { response ->
-            if (response.isSuccessful) {
-                val parsed = gson.fromJson(
-                    response.body?.string().orEmpty(),
-                    DriveFolderListResponse::class.java
+            if (!response.isSuccessful) {
+                throw DriveHttpException(
+                    response.code,
+                    "Failed to look up Kith folder on Google Drive: HTTP ${response.code}"
                 )
-                val existingId = parsed?.files?.firstOrNull()?.id
-                if (!existingId.isNullOrBlank()) return existingId
             }
+            val parsed = gson.fromJson(
+                response.body?.string().orEmpty(),
+                DriveFolderListResponse::class.java
+            )
+            val existingId = parsed?.files?.firstOrNull()?.id
+            if (!existingId.isNullOrBlank()) return existingId
         }
 
         val createBody = gson.toJson(
@@ -165,7 +192,10 @@ class GoogleDriveStorageClient(
 
         client.newCall(createReq).execute().use { response ->
             if (!response.isSuccessful) {
-                error("Failed to create Kith folder at Drive root: HTTP ${response.code}")
+                throw DriveHttpException(
+                    response.code,
+                    "Failed to create Kith folder at Drive root: HTTP ${response.code}"
+                )
             }
             val parsed = gson.fromJson(
                 response.body?.string().orEmpty(),
@@ -185,7 +215,10 @@ class GoogleDriveStorageClient(
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("Failed to set Drive blob reader permission: HTTP ${response.code}")
+                throw DriveHttpException(
+                    response.code,
+                    "Failed to set Drive blob reader permission: HTTP ${response.code}"
+                )
             }
         }
     }
