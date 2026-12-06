@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +84,8 @@ import com.arun.kith.ui.caption.CaptionLayer
 import com.arun.kith.ui.media.FittedMediaBox
 import com.arun.kith.ui.media.rememberEncodedImageSize
 import com.arun.kith.ui.rememberKithHaptics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -161,6 +164,7 @@ fun InboxScreen(
     if (activeSnap != null) {
         SnapViewerDialog(
             snap = activeSnap,
+            isOwnSnap = activeSnap.senderUid == currentUser.uid,
             decodeResult = activeSnapDecode,
             isDecoding = isDecodingSnap,
             onDismiss = onCloseSnap,
@@ -306,6 +310,7 @@ private fun SnapInboxCard(
 @Composable
 private fun SnapViewerDialog(
     snap: SnapItem,
+    isOwnSnap: Boolean,
     decodeResult: SnapDecodeResult?,
     isDecoding: Boolean,
     onDismiss: () -> Unit,
@@ -445,42 +450,44 @@ private fun SnapViewerDialog(
                         }
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
+                    if (!isOwnSnap) {
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            reactionTags.forEach { tag ->
-                                FilterChip(
-                                    selected = snap.reactionBadge == tag,
-                                    onClick = {
-                                        haptics.selection()
-                                        onSelectReaction(if (snap.reactionBadge == tag) null else tag)
-                                    },
-                                    label = { Text(tag) }
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                reactionTags.forEach { tag ->
+                                    FilterChip(
+                                        selected = snap.reactionBadge == tag,
+                                        onClick = {
+                                            haptics.selection()
+                                            onSelectReaction(if (snap.reactionBadge == tag) null else tag)
+                                        },
+                                        label = { Text(tag) }
+                                    )
+                                }
                             }
-                        }
 
-                        Button(
-                            onClick = {
-                                haptics.selection()
-                                onSnapBack()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.CameraAlt, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Snap Back to ${snap.senderName}")
+                            Button(
+                                onClick = {
+                                    haptics.selection()
+                                    onSnapBack()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Snap Back to ${snap.senderName}")
+                            }
                         }
                     }
                 }
@@ -585,22 +592,31 @@ private fun Looping3sVideoPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val tempFile = remember(snapId, videoBytes) {
-        File(context.cacheDir, "play_$snapId.mp4").apply { writeBytes(videoBytes) }
+    val tempFile by produceState<File?>(initialValue = null, snapId, videoBytes) {
+        value = withContext(Dispatchers.IO) {
+            File(context.cacheDir, "play_$snapId.mp4").apply { writeBytes(videoBytes) }
+        }
     }
-    val exoPlayer = remember(tempFile) {
+    val file = tempFile
+    if (file == null) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+    val exoPlayer = remember(file) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(tempFile.toURI().toString()))
+            setMediaItem(MediaItem.fromUri(file.toURI().toString()))
             repeatMode = Player.REPEAT_MODE_ONE
             prepare()
             playWhenReady = true
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, file) {
         onDispose {
             exoPlayer.release()
-            tempFile.delete()
+            file.delete()
         }
     }
 

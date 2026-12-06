@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +71,18 @@ fun AuthGateScreen(
     val scope = rememberCoroutineScope()
     var localError by remember { mutableStateOf<String?>(null) }
     var inviteCodeInput by remember { mutableStateOf("") }
+    var isRedeemingInvite by remember { mutableStateOf(false) }
     val errorText = localError ?: statusMessage
+
+    LaunchedEffect(authState) {
+        localError = null
+        isRedeemingInvite = false
+    }
+    LaunchedEffect(statusMessage) {
+        if (statusMessage != null) {
+            isRedeemingInvite = false
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -129,8 +141,14 @@ fun AuthGateScreen(
                                 is AuthState.InviteRequired -> InviteRequiredContent(
                                     email = authState.email,
                                     inviteCodeInput = inviteCodeInput,
+                                    isRedeeming = isRedeemingInvite,
                                     onInviteCodeChange = { inviteCodeInput = it },
-                                    onRedeem = { onRedeemInviteCode(inviteCodeInput) },
+                                    onRedeem = {
+                                        if (!isRedeemingInvite) {
+                                            isRedeemingInvite = true
+                                            onRedeemInviteCode(inviteCodeInput)
+                                        }
+                                    },
                                     onSignOut = onSignOut
                                 )
                                 is AuthState.Offline -> OfflineContent(
@@ -235,6 +253,7 @@ private fun LoadingContent() {
 private fun InviteRequiredContent(
     email: String,
     inviteCodeInput: String,
+    isRedeeming: Boolean,
     onInviteCodeChange: (String) -> Unit,
     onRedeem: () -> Unit,
     onSignOut: () -> Unit
@@ -272,15 +291,16 @@ private fun InviteRequiredContent(
     )
     Button(
         onClick = onRedeem,
-        enabled = inviteCodeInput.isNotBlank(),
+        enabled = !isRedeeming && inviteCodeInput.isNotBlank(),
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
     ) {
-        Text("Unlock Kith")
+        Text(if (isRedeeming) "Unlocking..." else "Unlock Kith")
     }
     TextButton(
         onClick = onSignOut,
+        enabled = !isRedeeming,
         modifier = Modifier.height(48.dp)
     ) {
         Text("Switch account")
@@ -296,6 +316,7 @@ private fun SignInContent(
     onGoogleIdToken: (String) -> Unit,
     onError: (String?) -> Unit
 ) {
+    var isSigningIn by remember { mutableStateOf(false) }
     Icon(
         imageVector = Icons.Rounded.AccountCircle,
         contentDescription = null,
@@ -318,6 +339,7 @@ private fun SignInContent(
         textAlign = TextAlign.Center
     )
     Button(
+        enabled = !isSigningIn,
         onClick = {
             if (!isFirebaseConfigured) {
                 onGoogleIdToken("local-preview")
@@ -336,6 +358,7 @@ private fun SignInContent(
                     onError("Missing default_web_client_id in google-services.json")
                     return@Button
                 }
+                isSigningIn = true
                 scope.launch {
                     runCatching {
                         val googleIdOption = GetGoogleIdOption.Builder()
@@ -368,6 +391,7 @@ private fun SignInContent(
                             }
                         )
                     }
+                    isSigningIn = false
                 }
             }
         },

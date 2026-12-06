@@ -1,9 +1,11 @@
 package com.arun.kith.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import org.robolectric.shadows.ShadowDialog
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
@@ -90,5 +92,30 @@ class UpdatePromptTest {
         composeTestRule.onNodeWithText("Update").performClick()
 
         assertThat(installs).isEqualTo(1)
+    }
+
+    @Test
+    fun busyDialogDisablesButtonsAndIgnoresBackDismiss() {
+        var dismissals = 0
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                UpdatePromptDialog(
+                    manifest = manifest(),
+                    busy = true,
+                    onInstall = {},
+                    onDismiss = { dismissals++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Update").assertIsNotEnabled()
+        composeTestRule.onNodeWithText("Later").assertIsNotEnabled()
+        composeTestRule.runOnIdle {
+            @Suppress("DEPRECATION")
+            ShadowDialog.getLatestDialog()?.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+
+        assertThat(dismissals).isEqualTo(0)
     }
 }
