@@ -114,6 +114,26 @@ service cloud.firestore {
       }
     }
 
+    // Crash and error reports. Create-only: a signed-in user may file a report
+    // carrying their own uid, and a signed-out crash may file one with a null
+    // uid. Nobody can read the collection back from the app.
+    match /diagnostics/{reportId} {
+      allow create: if request.resource.data.keys().hasAll([
+          'schemaVersion', 'kind', 'stackTrace', 'appVersion',
+          'versionCode', 'androidSdk', 'installId', 'sessionId', 'createdAtEpochMs'
+        ]) &&
+        request.resource.data.kind in ['crash', 'error'] &&
+        request.resource.data.schemaVersion == 1 &&
+        request.resource.data.createdAtEpochMs is int &&
+        request.resource.data.stackTrace is string &&
+        request.resource.data.stackTrace.size() <= 20000 &&
+        (
+          (request.auth == null && request.resource.data.uid == null) ||
+          (request.auth != null && request.resource.data.uid == request.auth.uid)
+        );
+      allow read, update, delete: if false;
+    }
+
     // Deny everything else by default (including any accidental chat collections).
     match /{document=**} {
       allow read, write: if false;

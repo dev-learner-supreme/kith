@@ -4,6 +4,7 @@ import android.app.Application
 import com.arun.kith.data.repository.FirebaseKithRepository
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.diagnostics.Diagnostics
 import com.google.firebase.FirebaseApp
 
 class KithApplication : Application() {
@@ -12,6 +13,7 @@ class KithApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.install(this)
         val firebaseReady = FirebaseApp.getApps(this).isNotEmpty()
         repository = if (firebaseReady) {
             FirebaseKithRepository(this)

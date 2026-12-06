@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.ui.KithHapticsProvider
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.KithTab
@@ -122,6 +123,13 @@ fun KithRoot(
                     haptics.confirmation()
                 }
             }
+            LaunchedEffect(authState) {
+                val uid = (authState as? AuthState.Ready)?.user?.uid
+                Diagnostics.setUser(uid)
+                Diagnostics.breadcrumb(
+                    if (uid == null) "auth:signed-out" else "auth:ready"
+                )
+            }
             when (val auth = authState) {
         AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired -> {
             AuthGateScreen(
@@ -134,6 +142,9 @@ fun KithRoot(
             )
         }
         is AuthState.Ready -> {
+            LaunchedEffect(uiState.activeTab) {
+                Diagnostics.breadcrumb("tab:${uiState.activeTab.name}")
+            }
             val unreadCount = snaps.count { !it.viewedByMe && it.senderUid != auth.user.uid }
             val density = LocalDensity.current
             val navigationInset = with(density) {

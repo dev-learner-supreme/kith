@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.arun.kith.BuildConfig
+import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.Friend
@@ -269,6 +270,7 @@ class KithViewModel(
             reportError("Capture a photo or video before sending.")
             return
         }
+        Diagnostics.breadcrumb("send:start")
         viewModelScope.launch {
             val result = repository.sendSnap(
                 mediaType = draft.mediaType,
@@ -283,6 +285,7 @@ class KithViewModel(
             )
             result.fold(
                 onSuccess = {
+                    Diagnostics.breadcrumb("send:success")
                     _uiState.update {
                         it.copy(
                             cameraDraft = CameraDraftState(
@@ -301,6 +304,7 @@ class KithViewModel(
                     }
                 },
                 onFailure = { err ->
+                    Diagnostics.recordCaughtError("send", err)
                     _uiState.update { it.copy(statusMessage = err.message ?: "Failed to send snap") }
                 }
             )
@@ -378,6 +382,7 @@ class KithViewModel(
                     }
                 },
                 onFailure = { err ->
+                    Diagnostics.recordCaughtError("drive", err)
                     _uiState.update {
                         it.copy(statusMessage = err.message ?: "Could not connect Google Drive")
                     }
@@ -474,6 +479,7 @@ class KithViewModel(
     }
 
     fun reportError(message: String) {
+        Diagnostics.breadcrumb("ui:error")
         _uiState.update { it.copy(statusMessage = message) }
     }
 

@@ -18,7 +18,7 @@ keystore.properties
 .env.*
 firebase/.runtimeconfig.json
 firebase/.firebase/
-firebase/firebase-debug.log
+firebase-debug.log
 firebase/functions/lib/
 firebase/functions/node_modules/
 
