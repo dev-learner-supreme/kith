@@ -9,6 +9,7 @@ import org.robolectric.shadows.ShadowDialog
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
+import com.arun.kith.update.GitHubReleaseUpdater
 import com.arun.kith.update.ReleaseManifest
 import com.arun.kith.update.UpdateCheckResult
 import com.google.common.truth.Truth.assertThat
@@ -117,5 +118,33 @@ class UpdatePromptTest {
         composeTestRule.waitForIdle()
 
         assertThat(dismissals).isEqualTo(0)
+    }
+
+    @Test
+    fun parsedManifestWithoutReleaseNotesRendersDialogWithoutCrashing() {
+        val json = """
+            {
+              "versionCode": 4,
+              "versionName": "0.1.3",
+              "apkUrl": "https://example.com/kith.apk",
+              "sha256": "${"a".repeat(64)}"
+            }
+        """.trimIndent()
+        val parsed = GitHubReleaseUpdater().evaluateManifest(json, currentVersionCode = 3)
+        val available = parsed as UpdateCheckResult.UpdateAvailable
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                UpdatePromptDialog(
+                    manifest = available.manifest,
+                    busy = false,
+                    onInstall = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Kith 0.1.3 is available.").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Update").assertIsDisplayed()
     }
 }

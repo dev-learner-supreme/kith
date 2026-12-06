@@ -80,4 +80,22 @@ class GitHubReleaseUpdaterTest {
             updater.computeSha256Hex(ByteArrayInputStream("kith-apk-bytes".toByteArray()))
         )
     }
+
+    @Test
+    fun evaluateManifest_omittedOptionalFields_normalizesToNonNullDefaults() {
+        val json = """
+            {
+              "versionCode": 4,
+              "versionName": "0.1.3",
+              "apkUrl": "https://github.com/dev-learner-supreme/kith-releases/releases/download/v0.1.3/kith-v0.1.3.apk",
+              "sha256": "$validHash"
+            }
+        """.trimIndent()
+
+        val result = updater.evaluateManifest(json, currentVersionCode = 3)
+        assertThat(result).isInstanceOf(UpdateCheckResult.UpdateAvailable::class.java)
+        val manifest = (result as UpdateCheckResult.UpdateAvailable).manifest
+        assertThat(manifest.releaseNotes).isEqualTo("")
+        assertThat(manifest.mandatory).isFalse()
+    }
 }

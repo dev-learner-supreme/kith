@@ -26,7 +26,7 @@ private data class DriveFileMetadataResponse(
 )
 
 private data class DriveFolderListResponse(
-    val files: List<DriveFileMetadataResponse> = emptyList()
+    val files: List<DriveFileMetadataResponse>? = null
 )
 
 private data class DriveCreateFileRequest(

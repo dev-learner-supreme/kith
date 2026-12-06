@@ -1,6 +1,7 @@
 package com.arun.kith.crypto
 
 import com.arun.kith.data.model.CaptionDesign
+import com.arun.kith.data.model.CaptionFont
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.SnapMediaType
 import com.google.gson.Gson
@@ -19,6 +20,52 @@ data class SnapManifest(
     val durationMs: Long = 0L,
     val pipPosition: String = "TOP_LEFT"
 )
+
+private data class RawCaptionDesign(
+    val font: CaptionFont? = null,
+    val bold: Boolean? = null,
+    val italic: Boolean? = null,
+    val underline: Boolean? = null,
+    val glow: Boolean? = null,
+    val x: Float? = null,
+    val y: Float? = null,
+    val scale: Float? = null,
+    val rotation: Float? = null,
+    val colorArgb: Long? = null
+) {
+    fun toCaptionDesign(): CaptionDesign = CaptionDesign(
+        font = font ?: CaptionFont.CLEAN,
+        bold = bold ?: false,
+        italic = italic ?: false,
+        underline = underline ?: false,
+        glow = glow ?: false,
+        x = x ?: 0.5f,
+        y = y ?: 0.82f,
+        scale = scale ?: 1f,
+        rotation = rotation ?: 0f,
+        colorArgb = colorArgb ?: 0xFFFFFFFFL
+    ).normalized()
+}
+
+private data class RawSnapManifest(
+    val version: Int? = null,
+    val mediaType: String? = null,
+    val caption: String? = null,
+    val captionDesign: RawCaptionDesign? = null,
+    val createdAtEpochMs: Long? = null,
+    val durationMs: Long? = null,
+    val pipPosition: String? = null
+) {
+    fun toSnapManifest(): SnapManifest = SnapManifest(
+        version = version ?: 1,
+        mediaType = mediaType?.takeIf { it.isNotBlank() } ?: SnapMediaType.DUAL_PHOTO.name,
+        caption = caption.orEmpty(),
+        captionDesign = captionDesign?.toCaptionDesign() ?: CaptionDesign(),
+        createdAtEpochMs = createdAtEpochMs ?: 0L,
+        durationMs = durationMs ?: 0L,
+        pipPosition = pipPosition?.takeIf { it.isNotBlank() } ?: "TOP_LEFT"
+    )
+}
 
 data class DecodedSnapBundle(
     val manifest: SnapManifest,
@@ -86,7 +133,7 @@ object SnapBundleCodec {
                 when (name) {
                     MANIFEST_ENTRY -> {
                         val json = zip.readBytes().toString(Charsets.UTF_8)
-                        manifest = gson.fromJson(json, SnapManifest::class.java)
+                        manifest = gson.fromJson(json, RawSnapManifest::class.java)?.toSnapManifest()
                     }
                     PHOTO_ENTRY, VIDEO_ENTRY -> {
                         primaryMedia = zip.readBytes()
