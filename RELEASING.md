@@ -44,6 +44,16 @@ The certificate SHA-256 must match the fingerprint above.
 Kith is distributed outside Google Play, so the default Play Integrity policy
 would reject every sideloaded build.
 
+Linking the Play Integrity API to a Google Cloud project is done in Google Play
+Console, which needs a Play Console developer account (US$25 one-time, no annual
+fee). The free Android Developer Console limited-distribution account
+(`android.google.com/developerconsole`, up to 50 authorised devices) can verify
+and distribute the APK outside Play, but it does not provide the Play Integrity
+Cloud-project link that App Check enforcement needs. With the free account,
+leave App Check unenforced for the beta; rules and the allowlist still protect
+data. Pay the one-time Play Console fee if App Check enforcement or Play
+distribution is required.
+
 1. Google Play Console: create the app entry `com.arun.kith` if it does not
    exist, then Play Integrity API -> Link Cloud project -> `kith-arun`.
 2. Firebase Console -> App Check -> Apps -> three-dot menu for `com.arun.kith`.
