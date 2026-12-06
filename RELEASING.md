@@ -128,8 +128,11 @@ gh release create v0.1.0 kith-v0.1.0.apk \
 ```
 
 Then commit `version.json` to the `main` branch of `kith-releases`. The file must
-contain `versionCode`, `versionName`, `apkUrl` and the SHA-256 of the exact APK
-uploaded to that release.
+contain `versionCode`, `versionName`, `apkUrl`, the SHA-256 of the exact APK
+uploaded to that release, `"releaseNotes"` (as a string, e.g. `""` or a summary),
+and `"mandatory": false`. Do not omit `"releaseNotes"` in `version.json`: `0.1.2`
+and `0.1.3` clients parse the manifest with Gson, which bypasses Kotlin default
+values and leaves omitted string fields `null` at runtime.
 
 A prepared payload for 0.1.0 is in `~/Documents/kith-release-0.1.0/`.
 

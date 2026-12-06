@@ -43,9 +43,10 @@ fun UpdatePromptDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Kith ${manifest.versionName} is available.")
-                if (manifest.releaseNotes.isNotBlank()) {
+                val notes = (manifest.releaseNotes as String?).orEmpty()
+                if (notes.isNotBlank()) {
                     Text(
-                        text = manifest.releaseNotes,
+                        text = notes,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

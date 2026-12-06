@@ -21,6 +21,20 @@ data class ReleaseManifest(
     val mandatory: Boolean = false
 )
 
+/**
+ * Nullable mirror of [ReleaseManifest] for Gson deserialization.
+ * Gson allocates objects with Unsafe when fields are missing from JSON, which
+ * skips Kotlin default parameter values and leaves non-null fields null.
+ */
+private data class RawReleaseManifest(
+    val versionCode: Int? = null,
+    val versionName: String? = null,
+    val apkUrl: String? = null,
+    val sha256: String? = null,
+    val releaseNotes: String? = null,
+    val mandatory: Boolean? = null
+)
+
 sealed interface UpdateCheckResult {
     data class UpdateAvailable(val manifest: ReleaseManifest) : UpdateCheckResult
     data class UpToDate(val currentVersionCode: Int) : UpdateCheckResult
@@ -46,11 +60,20 @@ class GitHubReleaseUpdater(
             return UpdateCheckResult.Error("Empty release manifest")
         }
 
-        val manifest = runCatching {
-            gson.fromJson(rawJson, ReleaseManifest::class.java)
+        val raw = runCatching {
+            gson.fromJson(rawJson, RawReleaseManifest::class.java)
         }.getOrElse {
             return UpdateCheckResult.Error("Invalid release manifest JSON: ${it.message}")
         } ?: return UpdateCheckResult.Error("Missing release manifest")
+
+        val manifest = ReleaseManifest(
+            versionCode = raw.versionCode ?: 0,
+            versionName = raw.versionName.orEmpty(),
+            apkUrl = raw.apkUrl.orEmpty(),
+            sha256 = raw.sha256.orEmpty(),
+            releaseNotes = raw.releaseNotes.orEmpty(),
+            mandatory = raw.mandatory ?: false
+        )
 
         if (manifest.versionCode <= 0 || manifest.versionName.isBlank()) {
             return UpdateCheckResult.Error("Manifest missing valid version fields")
