@@ -158,4 +158,42 @@ class KithEnvelopeCryptoTest {
             SnapBundleCodec.unpack(evilZip)
         }
     }
+
+    @Test
+    fun encryptAndDecrypt_nonAsciiUnicodePassphrase_succeeds() {
+        val secret = "\uD83D\uDCF8\uD83D\uDE80"
+        val payload = "dual-snap-payload".toByteArray()
+        val pkg = crypto.encryptSnapBundle(
+            bundleBytes = payload,
+            recipientSecrets = mapOf("uid_tanya" to KithEnvelopeCrypto.FriendPassphrase(secret))
+        )
+
+        val decrypted = crypto.decryptSnapBundle(
+            encryptedBlob = pkg.encryptedBlob,
+            envelope = pkg.keyEnvelopes.getValue("uid_tanya"),
+            passphrase = secret
+        )
+        assertThat(decrypted).isEqualTo(payload)
+
+        // Variation selector mismatch (\u2764 vs \u2764\uFE0F) must fail authentication rather than mis-decoding.
+        val selectorSecret = "\u2764\uFE0F"
+        val selectorPkg = crypto.encryptSnapBundle(
+            bundleBytes = payload,
+            recipientSecrets = mapOf("uid_tanya" to KithEnvelopeCrypto.FriendPassphrase(selectorSecret))
+        )
+        assertThat(
+            crypto.decryptSnapBundle(
+                selectorPkg.encryptedBlob,
+                selectorPkg.keyEnvelopes.getValue("uid_tanya"),
+                "\u2764\uFE0F"
+            )
+        ).isEqualTo(payload)
+        assertThrows(AEADBadTagException::class.java) {
+            crypto.decryptSnapBundle(
+                selectorPkg.encryptedBlob,
+                selectorPkg.keyEnvelopes.getValue("uid_tanya"),
+                "\u2764"
+            )
+        }
+    }
 }
