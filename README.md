@@ -30,6 +30,7 @@ Captions are not a text box bolted under the photo. They live on the photo:
 | Pinch | Resize from 60% to 220% |
 | Twist | Rotate to any angle |
 | Tap | Reopen the caption for editing, no pencil icon needed |
+| Colour | Any text colour from hue, saturation and brightness sliders |
 
 Seven real typefaces, four softer and three cooler, all bundled under the SIL Open Font License:
 
@@ -108,6 +109,11 @@ sequences and contact sheets so motion and layout can be reviewed without a phon
 - Media is encrypted before it leaves the device; Drive only ever stores ciphertext.
 - Keys and passphrases stay in the Android Keystore.
 - Firestore rules are deny-by-default and checked in version control.
+- Crash and error reports land in a write-only `diagnostics` collection: app
+  version, device model, stack trace and the last few in-app breadcrumbs. No
+  captions, media or encryption material are ever included, and the app itself
+  cannot read the collection back. Reports are queued on disk first, so a crash
+  that kills the process is uploaded on the next launch.
 - `google-services.json`, keystores and `local.properties` are gitignored on purpose. Do not commit
   them, even to a private repo.
 
@@ -121,5 +127,5 @@ Google Fonts project.
 
 ## Status
 
-Early and opinionated. The next stop is in-app updates, so a new build can reach the people already
-using Kith without a trip to the Play Store.
+Early and opinionated. The next stop is the first invite-only release, then in-app updates so a new
+build can reach the people already using Kith without a trip to the Play Store.

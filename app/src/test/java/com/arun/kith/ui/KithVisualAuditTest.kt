@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
@@ -636,11 +637,17 @@ class KithVisualAuditTest {
         composeTestRule.onNodeWithText("Bold").performClick()
         composeTestRule.onNodeWithText("Underline").performClick()
         composeTestRule.onNodeWithText("Glow").performClick()
+        val colourBefore = draft.captionDesign.colorArgb
+        composeTestRule.onNodeWithContentDescription("Hue")
+            .performScrollTo()
+            .performTouchInput { click(centerRight) }
+        composeTestRule.waitForIdle()
 
         assertThat(draft.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
         assertThat(draft.captionDesign.bold).isTrue()
         assertThat(draft.captionDesign.underline).isTrue()
         assertThat(draft.captionDesign.glow).isTrue()
+        assertThat(draft.captionDesign.colorArgb).isNotEqualTo(colourBefore)
         capture("06c-caption-style-sheet", hostView)
     }
 

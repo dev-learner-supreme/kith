@@ -932,6 +932,7 @@ class FirebaseKithRepository(
                 "captionY" to captionDesign.y,
                 "captionScale" to captionDesign.scale,
                 "captionRotation" to captionDesign.rotation,
+                "captionColorArgb" to captionDesign.colorArgb,
                 "durationMs" to clampedDuration,
                 "driveFileId" to uploaded.driveFileId,
                 "createdAtEpochMs" to now,
@@ -1145,7 +1146,8 @@ class FirebaseKithRepository(
             x = (doc.getDouble("captionX") ?: 0.5).toFloat(),
             y = (doc.getDouble("captionY") ?: 0.82).toFloat(),
             scale = (doc.getDouble("captionScale") ?: 1.0).toFloat(),
-            rotation = (doc.getDouble("captionRotation") ?: 0.0).toFloat()
+            rotation = (doc.getDouble("captionRotation") ?: 0.0).toFloat(),
+            colorArgb = doc.getLong("captionColorArgb") ?: 0xFFFFFFFFL
         )
 
         return SnapItem(

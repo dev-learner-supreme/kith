@@ -39,7 +39,9 @@ data class CaptionDesign(
     val x: Float = 0.5f,
     val y: Float = 0.82f,
     val scale: Float = 1f,
-    val rotation: Float = 0f
+    val rotation: Float = 0f,
+    /** ARGB colour of the caption text. White by default. */
+    val colorArgb: Long = 0xFFFFFFFFL
 ) {
     fun normalized(): CaptionDesign = copy(
         x = x.coerceIn(0.04f, 0.96f),

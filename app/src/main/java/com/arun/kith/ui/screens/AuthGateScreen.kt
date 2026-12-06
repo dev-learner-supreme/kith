@@ -149,7 +149,7 @@ fun AuthGateScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
                     Text(
-                        text = "Private by design. No ads. No chat.",
+                        text = "No ads. No chat.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -192,7 +192,7 @@ private fun AuthBrandHeader(authState: AuthState) {
         color = MaterialTheme.colorScheme.secondaryContainer
     ) {
         Text(
-            text = "Invite-only · dual camera · zero chat",
+            text = "Invite only",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
@@ -200,7 +200,7 @@ private fun AuthBrandHeader(authState: AuthState) {
     }
     Spacer(modifier = Modifier.height(12.dp))
     Text(
-        text = "Quiet moments for your closest circle, captured from both sides.",
+        text = "A private camera for you and your friends.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
@@ -212,12 +212,12 @@ private fun AuthBrandHeader(authState: AuthState) {
 private fun LoadingContent() {
     CircularProgressIndicator(modifier = Modifier.size(34.dp))
     Text(
-        text = "Checking invite status",
+        text = "Checking your invite",
         style = MaterialTheme.typography.titleLarge,
         textAlign = TextAlign.Center
     )
     Text(
-        text = "Confirming your invitation with Kith.",
+        text = "One moment.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center
@@ -239,7 +239,7 @@ private fun InviteRequiredContent(
         modifier = Modifier.size(28.dp)
     )
     Text(
-        text = "Enter your invite",
+        text = "Enter your invite code",
         style = MaterialTheme.typography.titleLarge,
         textAlign = TextAlign.Center
     )
@@ -250,7 +250,7 @@ private fun InviteRequiredContent(
         textAlign = TextAlign.Center
     )
     Text(
-        text = "Ask a Kith member for a single-use invite code to unlock the app.",
+        text = "Ask a friend who is already on Kith for a code.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center
@@ -276,7 +276,7 @@ private fun InviteRequiredContent(
         onClick = onSignOut,
         modifier = Modifier.height(48.dp)
     ) {
-        Text("Use another Google account")
+        Text("Switch account")
     }
 }
 
@@ -302,9 +302,9 @@ private fun SignInContent(
     )
     Text(
         text = if (isFirebaseConfigured) {
-            "Sign in with Google to enter or redeem a friend's invitation."
+            "Sign in with Google. Kith is invite only."
         } else {
-            "Firebase is not configured on this build. Enter the local preview to explore Kith."
+            "No Firebase config on this build. Open the preview to look around."
         },
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

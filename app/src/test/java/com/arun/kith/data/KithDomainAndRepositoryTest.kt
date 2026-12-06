@@ -179,6 +179,7 @@ class KithDomainAndRepositoryTest {
         assertThat(normalized.y).isEqualTo(0.96f)
         assertThat(normalized.scale).isEqualTo(2.2f)
         assertThat(normalized.rotation).isEqualTo(333f)
+        assertThat(normalized.colorArgb).isEqualTo(0xFFFFFFFFL)
     }
 
     @Test
@@ -201,7 +202,8 @@ class KithDomainAndRepositoryTest {
                 x = 0.3f,
                 y = 0.2f,
                 scale = 1.3f,
-                rotation = 8f
+                rotation = 8f,
+                colorArgb = 0xFFFFB300L
             ),
             durationMs = 0L,
             pipCorner = PipCorner.TOP_LEFT,
@@ -215,6 +217,7 @@ class KithDomainAndRepositoryTest {
         assertThat(decoded.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
         assertThat(decoded.captionDesign.underline).isTrue()
         assertThat(decoded.captionDesign.x).isEqualTo(0.3f)
+        assertThat(decoded.captionDesign.colorArgb).isEqualTo(0xFFFFB300L)
     }
 
     @Test

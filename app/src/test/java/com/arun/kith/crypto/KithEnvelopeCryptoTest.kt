@@ -130,7 +130,8 @@ class KithEnvelopeCryptoTest {
                     x = 0.4f,
                     y = 0.2f,
                     scale = 1.4f,
-                    rotation = 12f
+                    rotation = 12f,
+                    colorArgb = 0xFF3F51B5L
                 ),
                 durationMs = 8_500L
             ),
@@ -142,6 +143,7 @@ class KithEnvelopeCryptoTest {
         assertThat(unpacked.manifest.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
         assertThat(unpacked.manifest.captionDesign.x).isEqualTo(0.4f)
         assertThat(unpacked.manifest.captionDesign.scale).isEqualTo(1.4f)
+        assertThat(unpacked.manifest.captionDesign.colorArgb).isEqualTo(0xFF3F51B5L)
         assertThat(unpacked.manifest.durationMs).isEqualTo(3_000L)
 
         val evilZip = ByteArrayOutputStream().apply {

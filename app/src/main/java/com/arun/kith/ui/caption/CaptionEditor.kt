@@ -9,8 +9,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +35,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -62,13 +70,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +101,8 @@ import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.CaptionFont
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.ui.KithMotion
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class CaptionFontSpec(
@@ -168,30 +184,39 @@ fun CaptionLayer(
         val parentWidthPx = constraints.maxWidth.toFloat()
         val parentHeightPx = constraints.maxHeight.toFloat()
         val maxCaptionWidth = maxWidth * 0.86f
-        val latestDesign by rememberUpdatedState(design)
-        val latestOnDesignChange by rememberUpdatedState(onDesignChange)
         var layerSize by remember { mutableStateOf(IntSize.Zero) }
+
+        // While a gesture is in flight the caption is drawn from this local copy
+        // at frame rate. Only the final value is handed back to the screen, so a
+        // drag no longer recomposes the whole camera for every pointer sample.
+        var renderedDesign by remember { mutableStateOf(design) }
+        LaunchedEffect(design) {
+            renderedDesign = design
+        }
+        val rendered = renderedDesign
+        val latestOnDesignChange by rememberUpdatedState(onDesignChange)
 
         val interactionModifier = if (editable && !editing) {
             Modifier
-                .pointerInput(editable, editing) {
-                    if (editable && !editing) {
-                        detectTapGestures(onTap = { onStartEditing() })
-                    }
-                }
                 .pointerInput(parentWidthPx, parentHeightPx) {
                     if (parentWidthPx <= 0f || parentHeightPx <= 0f) return@pointerInput
-                    detectTransformGestures { _, pan, zoom, rotation ->
-                        val current = latestDesign
-                        latestOnDesignChange(
-                            current.copy(
-                                x = current.x + pan.x / parentWidthPx,
-                                y = current.y + pan.y / parentHeightPx,
-                                scale = current.scale * zoom,
-                                rotation = current.rotation + rotation
-                            ).normalized()
-                        )
-                    }
+                    detectCaptionGestures(
+                        onTransform = { pan, zoom, rotation ->
+                            renderedDesign = renderedDesign.copy(
+                                x = (renderedDesign.x + pan.x / parentWidthPx).coerceIn(0f, 1f),
+                                y = (renderedDesign.y + pan.y / parentHeightPx).coerceIn(0f, 1f),
+                                scale = (renderedDesign.scale * zoom).coerceIn(0.6f, 2.2f),
+                                rotation = renderedDesign.rotation + rotation
+                            )
+                        },
+                        onGestureEnd = { wasTap ->
+                            if (wasTap) {
+                                onStartEditing()
+                            } else {
+                                latestOnDesignChange(renderedDesign.normalized())
+                            }
+                        }
+                    )
                 }
         } else {
             Modifier
@@ -209,23 +234,23 @@ fun CaptionLayer(
                 .heightIn(min = 48.dp)
                 .onSizeChanged { layerSize = it }
                 .offset {
-                    val scaledWidth = layerSize.width * design.scale
-                    val scaledHeight = layerSize.height * design.scale
+                    val scaledWidth = layerSize.width * rendered.scale
+                    val scaledHeight = layerSize.height * rendered.scale
                     val maxOffsetX = (parentWidthPx - scaledWidth).coerceAtLeast(0f)
                     val maxOffsetY = (parentHeightPx - scaledHeight).coerceAtLeast(0f)
                     IntOffset(
-                        x = (design.x * parentWidthPx - scaledWidth / 2f)
+                        x = (rendered.x * parentWidthPx - scaledWidth / 2f)
                             .coerceIn(0f, maxOffsetX)
                             .roundToInt(),
-                        y = (design.y * parentHeightPx - scaledHeight / 2f)
+                        y = (rendered.y * parentHeightPx - scaledHeight / 2f)
                             .coerceIn(0f, maxOffsetY)
                             .roundToInt()
                     )
                 }
                 .graphicsLayer {
-                    scaleX = design.scale
-                    scaleY = design.scale
-                    rotationZ = design.rotation
+                    scaleX = rendered.scale
+                    scaleY = rendered.scale
+                    rotationZ = rendered.rotation
                 }
                 .clickable(enabled = editable && !editing, onClick = onStartEditing)
                 .then(interactionModifier),
@@ -235,7 +260,7 @@ fun CaptionLayer(
         ) {
             CaptionContent(
                 caption = caption,
-                design = design,
+                design = rendered,
                 editing = editing,
                 onCaptionChange = onCaptionChange,
                 onDone = onDone,
@@ -243,6 +268,60 @@ fun CaptionLayer(
                 focusRequester = focusRequester
             )
         }
+    }
+}
+
+/**
+ * Transform detector with a real gesture end callback and tap detection.
+ * The stock `detectTransformGestures` never tells you when the fingers lift,
+ * which forced a state write on every single pointer sample.
+ */
+private suspend fun PointerInputScope.detectCaptionGestures(
+    onTransform: (pan: Offset, zoom: Float, rotation: Float) -> Unit,
+    onGestureEnd: (wasTap: Boolean) -> Unit
+) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var pastTouchSlop = false
+        val touchSlop = viewConfiguration.touchSlop
+        var zoom = 1f
+        var rotation = 0f
+        var pan = Offset.Zero
+        var canceled = false
+
+        do {
+            val event = awaitPointerEvent()
+            canceled = event.changes.any { it.isConsumed }
+            if (!canceled) {
+                val zoomChange = event.calculateZoom()
+                val rotationChange = event.calculateRotation()
+                val panChange = event.calculatePan()
+
+                if (!pastTouchSlop) {
+                    zoom *= zoomChange
+                    rotation += rotationChange
+                    pan += panChange
+                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                    val zoomMotion = abs(1 - zoom) * centroidSize
+                    val rotationMotion = abs(rotation * PI.toFloat() * centroidSize / 180f)
+                    val panMotion = pan.getDistance()
+                    if (zoomMotion > touchSlop || rotationMotion > touchSlop || panMotion > touchSlop) {
+                        pastTouchSlop = true
+                    }
+                }
+
+                if (pastTouchSlop) {
+                    if (zoomChange != 1f || rotationChange != 0f || panChange != Offset.Zero) {
+                        onTransform(panChange, zoomChange, rotationChange)
+                    }
+                    event.changes.forEach { change ->
+                        if (change.positionChanged()) change.consume()
+                    }
+                }
+            }
+        } while (!canceled && event.changes.any { it.pressed })
+
+        onGestureEnd(!pastTouchSlop && !canceled)
     }
 }
 
@@ -257,7 +336,7 @@ private fun CaptionContent(
     focusRequester: FocusRequester?
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    val glowColor = MaterialTheme.colorScheme.primary
+    val textColor = Color(design.colorArgb)
     var hasFocused by remember { mutableStateOf(false) }
 
     // A fresh edit must not inherit the focus flag from the previous one, or the
@@ -292,10 +371,10 @@ private fun CaptionContent(
                     },
                 textStyle = captionTextStyle(
                     design,
-                    glowColor,
-                    color = Color.White
+                    textColor,
+                    color = textColor
                 ),
-                cursorBrush = SolidColor(glowColor),
+                cursorBrush = SolidColor(textColor),
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
@@ -313,7 +392,7 @@ private fun CaptionContent(
                             text = "Write a caption",
                             style = captionTextStyle(
                                 design,
-                                glowColor,
+                                textColor,
                                 color = Color.White.copy(alpha = 0.65f)
                             )
                         )
@@ -322,12 +401,23 @@ private fun CaptionContent(
                 }
             )
         } else {
-            CaptionText(
-                text = caption.ifBlank { "Add a caption" },
-                design = design,
-                glowColor = glowColor,
-                maxLines = 3
-            )
+            if (caption.isBlank()) {
+                Text(
+                    text = "Add a caption",
+                    style = captionTextStyle(
+                        design,
+                        Color.White,
+                        color = Color.White.copy(alpha = 0.8f)
+                    ),
+                    maxLines = 1
+                )
+            } else {
+                CaptionText(
+                    text = caption,
+                    design = design,
+                    maxLines = 3
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -362,39 +452,42 @@ private fun CaptionContent(
 }
 
 /**
- * Draws the caption twice when glow is on: a wide, coloured halo underneath and
- * the crisp white text on top. One text shadow alone is too faint at phone size.
+ * Draws the caption twice when glow is on: a wide halo underneath and the crisp
+ * text on top. One text shadow alone is too faint at phone size. Both layers get
+ * the same width and alignment, otherwise the halo falls back to left alignment.
  */
 @Composable
 private fun CaptionText(
     text: String,
     design: CaptionDesign,
-    glowColor: Color,
     maxLines: Int,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start
 ) {
-    val style = captionTextStyle(design, glowColor, color = Color.White)
+    val textColor = Color(design.colorArgb)
+    val style = captionTextStyle(design, textColor, color = textColor)
     if (design.glow) {
         Box(modifier) {
             Text(
                 text = text,
                 style = style.copy(
-                    color = glowColor.copy(alpha = 0.85f),
+                    color = textColor.copy(alpha = 0.85f),
                     shadow = Shadow(
-                        color = glowColor.copy(alpha = 0.9f),
+                        color = textColor.copy(alpha = 0.9f),
                         offset = Offset.Zero,
                         blurRadius = 52f
                     )
                 ),
                 maxLines = maxLines,
-                textAlign = textAlign
+                textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth()
             )
             Text(
                 text = text,
                 style = style,
                 maxLines = maxLines,
-                textAlign = textAlign
+                textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     } else {
@@ -421,6 +514,7 @@ fun CaptionStyleSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -442,7 +536,6 @@ fun CaptionStyleSheet(
                     CaptionText(
                         text = caption.ifBlank { "Your caption" },
                         design = design,
-                        glowColor = MaterialTheme.colorScheme.primary,
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
@@ -523,6 +616,16 @@ fun CaptionStyleSheet(
                 )
             }
 
+            Text("Colour", style = MaterialTheme.typography.titleSmall)
+            CaptionColorPicker(
+                color = Color(design.colorArgb.toInt()),
+                onColorChange = {
+                    onDesignChange(
+                        design.copy(colorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
+                    )
+                }
+            )
+
             Text(
                 text = "Drag the caption to move it. Pinch to resize. Twist to tilt.",
                 style = MaterialTheme.typography.labelMedium,
@@ -582,5 +685,138 @@ private fun FontRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * Three gradient bars (hue, saturation, brightness) plus a live preview swatch.
+ * Each bar maps exactly to one HSV component, so the sliders never disagree with
+ * the selected colour.
+ */
+@Composable
+private fun CaptionColorPicker(
+    color: Color,
+    onColorChange: (Color) -> Unit
+) {
+    val hsv = remember(color) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(color.toArgb(), it) }
+    }
+    val hue = hsv[0]
+    val saturation = hsv[1]
+    val brightness = hsv[2]
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(color)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            )
+            Text(
+                text = "Text colour",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        GradientSlider(
+            label = "Hue",
+            fraction = hue / 360f,
+            brush = Brush.horizontalGradient(
+                (0..12).map { Color.hsv(it * 30f, 1f, 1f) }
+            ),
+            onFractionChange = { fraction ->
+                onColorChange(
+                    Color.hsv(
+                        fraction * 360f,
+                        if (saturation < 0.08f) 1f else saturation,
+                        if (brightness < 0.08f) 1f else brightness
+                    )
+                )
+            }
+        )
+
+        GradientSlider(
+            label = "Saturation",
+            fraction = saturation,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color.hsv(hue, 0f, brightness),
+                    Color.hsv(hue, 1f, brightness)
+                )
+            ),
+            onFractionChange = { fraction ->
+                onColorChange(Color.hsv(hue, fraction, brightness))
+            }
+        )
+
+        GradientSlider(
+            label = "Brightness",
+            fraction = brightness,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color.Black,
+                    Color.hsv(hue, if (saturation < 0.08f) 1f else saturation, 1f)
+                )
+            ),
+            onFractionChange = { fraction ->
+                onColorChange(
+                    Color.hsv(hue, if (saturation < 0.08f) 1f else saturation, fraction)
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun GradientSlider(
+    label: String,
+    fraction: Float,
+    brush: Brush,
+    onFractionChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+    ) {
+        val thumbSize = 20.dp
+        val travel = (maxWidth - thumbSize).coerceAtLeast(0.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(14.dp))
+                .background(brush)
+                .semantics { contentDescription = label }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        onFractionChange(
+                            (down.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        )
+                        down.consume()
+                        drag(down.id) { change ->
+                            onFractionChange(
+                                (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            )
+                            change.consume()
+                        }
+                    }
+                }
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = travel * fraction.coerceIn(0f, 1f))
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), CircleShape)
+        )
     }
 }
