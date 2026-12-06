@@ -32,7 +32,7 @@ fun UpdatePromptDialog(
     onDismiss: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Update available") },
         text = {
             Column(
