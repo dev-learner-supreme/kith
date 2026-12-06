@@ -46,13 +46,28 @@ would reject every sideloaded build.
 
 Linking the Play Integrity API to a Google Cloud project is done in Google Play
 Console, which needs a Play Console developer account (US$25 one-time, no annual
-fee). The free Android Developer Console limited-distribution account
-(`android.google.com/developerconsole`, up to 50 authorised devices) can verify
-and distribute the APK outside Play, but it does not provide the Play Integrity
-Cloud-project link that App Check enforcement needs. With the free account,
-leave App Check unenforced for the beta; rules and the allowlist still protect
-data. Pay the one-time Play Console fee if App Check enforcement or Play
-distribution is required.
+fee).
+
+Android developer verification is a separate, newer gate. The free Android
+Developer Console limited-distribution account
+(`android.google.com/developerconsole`) is a closed-beta channel: up to 50
+devices, each authorised individually. That does not match an "anyone with an
+invite can install" model, because every new tester's device must be added
+manually. It also does not provide the Play Integrity Cloud-project link that
+App Check enforcement needs.
+
+Options:
+
+- **Closed beta, 50 devices or fewer:** free limited distribution; keep App Check
+  unenforced; rules and the allowlist still protect data.
+- **Invite-based installs at any scale, outside Play:** full distribution in the
+  Android Developer Console (US$25 one-time, unlimited installs).
+- **Invite-based installs plus enforced App Check (or Play later):** Play Console
+  (US$25 one-time). Play Console can complete verification for apps distributed
+  outside Play and provides the Play Integrity link.
+
+Do not pay for both Android Developer Console full distribution and Play Console.
+Decide which one fits before authorising devices or registering the package.
 
 1. Google Play Console: create the app entry `com.arun.kith` if it does not
    exist, then Play Integrity API -> Link Cloud project -> `kith-arun`.
