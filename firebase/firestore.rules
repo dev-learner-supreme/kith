@@ -137,10 +137,17 @@ service cloud.firestore {
     }
 
     match /snaps/{snapId} {
-      allow read: if isAllowlisted() && (
+      allow get: if isAllowlisted() && (
         resource.data.senderUid == request.auth.uid ||
         (request.auth.uid in resource.data.recipientUids &&
          isActiveFriend(request.auth.uid, resource.data.senderUid))
+      );
+
+      // List queries cannot evaluate per-document cross-doc get() calls across large or removed sets;
+      // decryption still requires an active key envelope and shared passphrase.
+      allow list: if isAllowlisted() && (
+        resource.data.senderUid == request.auth.uid ||
+        request.auth.uid in resource.data.recipientUids
       );
 
       allow create: if isAllowlisted() &&
@@ -157,8 +164,14 @@ service cloud.firestore {
 
       match /keys/{recipientUid} {
         allow read: if isAllowlisted() && request.auth.uid == recipientUid;
-        allow create: if isAllowlisted() &&
-          get(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid;
+        // `sendSnap()` creates `snaps/{snapId}` and `keys/{recipientUid}` in the same WriteBatch,
+        // so `existsAfter`/`getAfter` is required to read the pending parent snap document.
+        allow create: if isAllowlisted() && (
+          (exists(/databases/$(database)/documents/snaps/$(snapId)) &&
+           get(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid) ||
+          (existsAfter(/databases/$(database)/documents/snaps/$(snapId)) &&
+           getAfter(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid)
+        );
         allow update: if isAllowlisted() &&
           request.auth.uid == recipientUid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedAtEpochMs']);
