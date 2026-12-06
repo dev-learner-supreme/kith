@@ -107,6 +107,19 @@ object Diagnostics {
         userId = uid
     }
 
+    /** Test hook: allows a fresh install against a new Robolectric application. */
+    internal fun resetForTests() {
+        synchronized(lock) { breadcrumbs.clear() }
+        sink = null
+        queueDir = null
+        installId = ""
+        sessionId = ""
+        userId = null
+        deviceLabel = ""
+        installed = false
+        flushScheduled.set(false)
+    }
+
     fun breadcrumb(event: String) {
         val seconds = SystemClock.elapsedRealtime() / 1000
         synchronized(lock) {

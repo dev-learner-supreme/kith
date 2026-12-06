@@ -3,6 +3,7 @@ package com.arun.kith.diagnostics
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -12,6 +13,11 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DiagnosticsQueueTest {
+
+    @Before
+    fun resetDiagnosticsState() {
+        Diagnostics.resetForTests()
+    }
 
     @Test
     fun caughtErrorIsWrittenToTheDiskQueueEvenWithoutFirebase() {

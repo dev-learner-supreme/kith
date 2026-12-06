@@ -13,9 +13,11 @@ to babysit.
 Most social apps are built to keep you scrolling. Kith is built to get you out of it. Open the app,
 capture something, send it to a friend or a group, close the app. That is the whole loop.
 
-- Dual front and rear capture in one shot (CameraX concurrent mode, with an automatic sequential
-  fallback on phones that cannot run both cameras at once).
-- Three-second videos with a front-camera reaction in the corner.
+- Photos with or without a selfie. A per-capture Selfie switch adds the front camera; leave it off
+  for a plain rear-camera photo. The choice is remembered on the device.
+- Dual capture uses CameraX concurrent mode, with an automatic sequential fallback on phones that
+  cannot run both cameras at once.
+- Three-second videos, with the front-camera reaction only when Selfie is on.
 - Short captions, 120 characters, styled and placed right on the photo.
 - One-tap reaction badges a day later, no threads, no typing.
 - Memories bubbles for every friendship and every group, so the history stays warm.
@@ -108,7 +110,11 @@ sequences and contact sheets so motion and layout can be reviewed without a phon
 3. Enable the Google Drive API, and add `https://www.googleapis.com/auth/drive.file` to the OAuth
    consent screen.
 4. Deploy `firebase/firestore.rules` and `firebase/firestore.indexes.json`.
-5. For releases, create a public `kith-releases` repo for `version.json` and the signed APK, then set
+5. Enable Firebase App Check for the project, register the Android app, and turn on Play Integrity.
+   Debug builds use the App Check debug provider: copy the debug token from Logcat and register it
+   under App Check > Apps > Manage debug tokens. Turn on enforcement for Firestore once tokens are
+   flowing.
+6. For releases, create a public `kith-releases` repo for `version.json` and the signed APK, then set
    the keystore and release-repo secrets described in the workflow.
 
 ## Security notes
@@ -127,6 +133,12 @@ sequences and contact sheets so motion and layout can be reviewed without a phon
   real authenticity check.
 - `google-services.json`, keystores and `local.properties` are gitignored on purpose. Do not commit
   them, even to a private repo.
+
+## Licences
+
+Kith's own source is public to read but not licensed for reuse; all rights are reserved. The
+bundled fonts are under the SIL Open Font License 1.1. The dependency-by-dependency inventory is in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Fonts
 
