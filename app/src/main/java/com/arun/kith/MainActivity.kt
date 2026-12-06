@@ -47,6 +47,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.data.prefs.AppIconManager
+import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
@@ -103,6 +105,9 @@ fun KithRoot(
     val cameraPreferences = remember(context) { CameraPreferences(context) }
     var captureMode by remember {
         mutableStateOf(cameraPreferences.captureMode())
+    }
+    var appIcon by remember(context) {
+        mutableStateOf(AppIconManager.currentIcon(context))
     }
     val updatePreferences = remember(context) { UpdatePreferences(context) }
     var skippedUpdateCode by remember {
@@ -341,6 +346,8 @@ fun KithRoot(
                             generatedInviteCode = uiState.generatedInviteCode,
                             appearanceMode = uiState.appearanceMode,
                             paletteStyle = uiState.paletteStyle,
+                            appIcon = appIcon,
+                            hapticsEnabled = uiState.hapticsEnabled,
                             isFirebaseConfigured = viewModel.isFirebaseConfigured,
                             isCheckingUpdate = uiState.isCheckingUpdate,
                             updateStatus = uiState.updateStatus,
@@ -361,12 +368,20 @@ fun KithRoot(
                             onDisconnectGoogleDrive = viewModel::disconnectGoogleDrive,
                             onSetAppearanceMode = viewModel::setAppearanceMode,
                             onSetPaletteStyle = viewModel::setPaletteStyle,
+                            onSelectAppIcon = { option ->
+                                val changed = AppIconManager.applyIcon(context, option)
+                                appIcon = option
+                                if (changed) {
+                                    viewModel.showStatusMessage(
+                                        "App icon set to ${option.label}. Launcher updates shortly."
+                                    )
+                                }
+                            },
                             onCheckForUpdate = viewModel::checkForAppUpdate,
                             onInstallUpdate = { context, manifest ->
                                 viewModel.downloadUpdate(context, manifest)
                             },
                             onSignOut = viewModel::signOut,
-                            hapticsEnabled = uiState.hapticsEnabled,
                             onSetHapticsEnabled = viewModel::setHapticsEnabled
                         )
                     }

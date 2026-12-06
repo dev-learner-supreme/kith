@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -40,11 +41,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Key
@@ -83,15 +86,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arun.kith.BuildConfig
 import com.arun.kith.data.drive.DriveAuthOutcome
 import com.arun.kith.data.drive.GoogleDriveAuthHelper
+import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.model.Friend
 import com.arun.kith.data.model.FriendStatus
 import com.arun.kith.data.model.KithDomainRules
@@ -120,6 +129,7 @@ fun MemoriesScreen(
     appearanceMode: AppearanceMode,
     paletteStyle: PaletteStyle,
     hapticsEnabled: Boolean,
+    appIcon: AppIconOption = AppIconOption.DEFAULT,
     isFirebaseConfigured: Boolean,
     isCheckingUpdate: Boolean,
     updateStatus: UpdateCheckResult?,
@@ -137,6 +147,7 @@ fun MemoriesScreen(
     onDisconnectGoogleDrive: () -> Unit,
     onSetAppearanceMode: (AppearanceMode) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
+    onSelectAppIcon: (AppIconOption) -> Unit = {},
     onSetHapticsEnabled: (Boolean) -> Unit,
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
@@ -312,6 +323,7 @@ fun MemoriesScreen(
             appearanceMode = appearanceMode,
             paletteStyle = paletteStyle,
             hapticsEnabled = hapticsEnabled,
+            appIcon = appIcon,
             isFirebaseConfigured = isFirebaseConfigured,
             isCheckingUpdate = isCheckingUpdate,
             updateStatus = updateStatus,
@@ -319,6 +331,7 @@ fun MemoriesScreen(
             onDisconnectGoogleDrive = onDisconnectGoogleDrive,
             onSetAppearanceMode = onSetAppearanceMode,
             onSetPaletteStyle = onSetPaletteStyle,
+            onSelectAppIcon = onSelectAppIcon,
             onSetHapticsEnabled = onSetHapticsEnabled,
             onCheckForUpdate = onCheckForUpdate,
             onInstallUpdate = onInstallUpdate,
@@ -854,6 +867,7 @@ private fun SettingsAndUpdateSheet(
     appearanceMode: AppearanceMode,
     paletteStyle: PaletteStyle,
     hapticsEnabled: Boolean,
+    appIcon: AppIconOption,
     isFirebaseConfigured: Boolean,
     isCheckingUpdate: Boolean,
     updateStatus: UpdateCheckResult?,
@@ -861,6 +875,7 @@ private fun SettingsAndUpdateSheet(
     onDisconnectGoogleDrive: () -> Unit,
     onSetAppearanceMode: (AppearanceMode) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
+    onSelectAppIcon: (AppIconOption) -> Unit,
     onSetHapticsEnabled: (Boolean) -> Unit,
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
@@ -981,6 +996,11 @@ private fun SettingsAndUpdateSheet(
                     )
                 }
             }
+
+            AppIconPickerCard(
+                selectedIcon = appIcon,
+                onSelectIcon = onSelectAppIcon
+            )
 
             Card(
                 shape = RoundedCornerShape(28.dp),
@@ -1149,6 +1169,137 @@ private fun SettingsAndUpdateSheet(
                 Text("Sign Out")
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun AppIconPickerCard(
+    selectedIcon: AppIconOption,
+    onSelectIcon: (AppIconOption) -> Unit
+) {
+    val haptics = rememberKithHaptics()
+    Card(
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("App Icon", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Choose how Kith appears on your home screen. Launchers may take a moment to refresh.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AppIconOption.entries.forEach { option ->
+                    val selected = option == selectedIcon
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .selectable(
+                                selected = selected,
+                                onClick = {
+                                    haptics.selection()
+                                    onSelectIcon(option)
+                                },
+                                role = Role.RadioButton
+                            ),
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 14.dp)
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .align(Alignment.TopEnd)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(15.dp))
+                                        .background(colorResource(option.backgroundColorRes))
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            shape = RoundedCornerShape(15.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(option.foregroundRes),
+                                        contentDescription = option.label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 1.38f
+                                                scaleY = 1.38f
+                                            }
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = option.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

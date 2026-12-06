@@ -566,6 +566,10 @@ class KithViewModel(
         _uiState.update { it.copy(statusMessage = message) }
     }
 
+    fun showStatusMessage(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }
