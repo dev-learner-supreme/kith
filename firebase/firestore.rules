@@ -1,0 +1,122 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAllowlisted() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/allowlist/$(callerEmail()));
+    }
+
+    function isActiveFriend(ownerUid, friendUid) {
+      return exists(/databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid)) &&
+        get(/databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid)).data.status == 'ACTIVE';
+    }
+
+    // Invite-only gate:
+    // - Founding users exist in allowlist/{email}
+    // - Any new user can self-add their email ONLY in the same atomic batch that redeems
+    //   an unused invites/{code} doc issued by an existing member.
+    match /allowlist/{email} {
+      allow read: if isSignedIn() && callerEmail() == email;
+      allow create: if isSignedIn() &&
+        callerEmail() == email &&
+        request.resource.data.inviteCode is string &&
+        get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == false &&
+        getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == true &&
+        getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Single-use app invite codes issued by existing members.
+    // `list` is denied so callers cannot enumerate valid codes.
+    match /invites/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isAllowlisted() &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.used == false;
+      allow update: if isSignedIn() &&
+        resource.data.used == false &&
+        request.resource.data.used == true &&
+        request.resource.data.usedByUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedByUid', 'usedAtEpochMs']);
+      allow delete: if false;
+    }
+
+    // Exact code lookup only (cannot list all codes/users).
+    match /friendCodes/{code} {
+      allow get: if isAllowlisted();
+      allow list: if false;
+      allow create, update: if isAllowlisted() &&
+        request.resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if isAllowlisted();
+      allow create, update: if isAllowlisted() && request.auth.uid == uid;
+      allow delete: if false;
+
+      match /friends/{friendUid} {
+        allow read: if isAllowlisted() && request.auth.uid == uid;
+        allow create, update: if isAllowlisted() &&
+          (request.auth.uid == uid || request.auth.uid == friendUid);
+        allow delete: if isAllowlisted() && request.auth.uid == uid;
+      }
+    }
+
+    match /groups/{groupId} {
+      allow read: if isAllowlisted() && request.auth.uid in resource.data.memberUids;
+      allow create: if isAllowlisted() &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberUids;
+      allow update: if isAllowlisted() &&
+        request.auth.uid in resource.data.memberUids;
+      allow delete: if isAllowlisted() &&
+        resource.data.createdByUid == request.auth.uid;
+    }
+
+    match /snaps/{snapId} {
+      allow read: if isAllowlisted() && (
+        resource.data.senderUid == request.auth.uid ||
+        (request.auth.uid in resource.data.recipientUids &&
+         isActiveFriend(request.auth.uid, resource.data.senderUid))
+      );
+
+      allow create: if isAllowlisted() &&
+        request.resource.data.senderUid == request.auth.uid &&
+        request.resource.data.durationMs >= 0 &&
+        request.resource.data.durationMs <= 3000;
+
+      // Only allow updating reactionBadge by a recipient (zero chat messages).
+      allow update: if isAllowlisted() &&
+        request.auth.uid in resource.data.recipientUids &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactionBadge']);
+
+      allow delete: if false;
+
+      match /keys/{recipientUid} {
+        allow read: if isAllowlisted() && request.auth.uid == recipientUid;
+        allow create: if isAllowlisted() &&
+          get(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid;
+        allow update: if isAllowlisted() &&
+          request.auth.uid == recipientUid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedAtEpochMs']);
+        allow delete: if false;
+      }
+    }
+
+    // Deny everything else by default (including any accidental chat collections).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

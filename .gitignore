@@ -1,0 +1,30 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+captures/
+.cxx/
+
+# Local machine config
+local.properties
+
+# Secrets & signing (never commit)
+google-services.json
+app/google-services.json
+keystore.properties
+*.jks
+*.keystore
+.env
+.env.*
+firebase/.runtimeconfig.json
+firebase/.firebase/
+firebase/firebase-debug.log
+firebase/functions/lib/
+firebase/functions/node_modules/
+
+# IDE & OS
+.idea/
+.kotlin/
+*.iml
+.DS_Store
+*~

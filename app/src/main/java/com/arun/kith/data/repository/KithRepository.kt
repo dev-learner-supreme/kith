@@ -1,0 +1,1246 @@
+package com.arun.kith.data.repository
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import com.arun.kith.crypto.AndroidKeystoreFriendVault
+import com.arun.kith.crypto.FriendPassphraseVault
+import com.arun.kith.crypto.InMemoryFriendVault
+import com.arun.kith.crypto.KithEnvelopeCrypto
+import com.arun.kith.crypto.SnapBundleCodec
+import com.arun.kith.crypto.SnapManifest
+import com.arun.kith.data.drive.DriveAuthOutcome
+import com.arun.kith.data.drive.DriveConnectionPrefs
+import com.arun.kith.data.drive.GoogleDriveAuthHelper
+import com.arun.kith.data.drive.GoogleDriveStorageClient
+import com.arun.kith.data.model.AuthState
+import com.arun.kith.data.model.CaptionDesign
+import com.arun.kith.data.model.CaptionFont
+import com.arun.kith.data.model.Friend
+import com.arun.kith.data.model.FriendGroup
+import com.arun.kith.data.model.FriendStatus
+import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.KithUser
+import com.arun.kith.data.model.MemoryBubble
+import com.arun.kith.data.model.PipCorner
+import com.arun.kith.data.model.SnapDecodeResult
+import com.arun.kith.data.model.SnapItem
+import com.arun.kith.data.model.SnapMediaType
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.AEADBadTagException
+
+interface KithRepository {
+    val authState: StateFlow<AuthState>
+    val friends: StateFlow<List<Friend>>
+    val groups: StateFlow<List<FriendGroup>>
+    val snaps: StateFlow<List<SnapItem>>
+    val friendMemories: StateFlow<List<MemoryBubble>>
+    val groupMemories: StateFlow<List<MemoryBubble>>
+    val isFirebaseConfigured: Boolean
+
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<Unit>
+    suspend fun signOut()
+    suspend fun createAppInviteCode(): Result<String>
+    suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit>
+    suspend fun connectGoogleDrive(accessToken: String): Result<String>
+    suspend fun disconnectGoogleDrive(): Result<Unit>
+    suspend fun addFriendByCode(friendCode: String): Result<Friend>
+    suspend fun removeFriend(friendUid: String): Result<Unit>
+    suspend fun setFriendPassphrase(friendUid: String, passphrase: String): Result<Unit>
+    suspend fun createGroup(name: String, memberUids: List<String>): Result<FriendGroup>
+    suspend fun sendSnap(
+        mediaType: SnapMediaType,
+        primaryBytes: ByteArray,
+        reactionBytes: ByteArray?,
+        caption: String,
+        captionDesign: CaptionDesign,
+        durationMs: Long,
+        pipCorner: PipCorner,
+        recipientFriendUids: List<String>,
+        groupId: String?
+    ): Result<SnapItem>
+
+    suspend fun loadSnapMedia(
+        snap: SnapItem,
+        overridePassphrase: String? = null
+    ): SnapDecodeResult
+
+    suspend fun markSnapViewed(snapId: String)
+    suspend fun setReactionBadge(snapId: String, badge: String?)
+}
+
+/**
+ * Local in-memory repository used for offline development, previewing flows before
+ * google-services.json is added, and deterministic unit/Robolectric UI tests.
+ */
+class InMemoryKithRepository(
+    private val vault: FriendPassphraseVault = InMemoryFriendVault(),
+    private val crypto: KithEnvelopeCrypto = KithEnvelopeCrypto(defaultIterations = 10_000),
+    override val isFirebaseConfigured: Boolean = false,
+    seedSampleData: Boolean = true
+) : KithRepository {
+
+    private var currentUser = KithUser(
+        uid = "uid_me",
+        displayName = "Arun",
+        email = "arun@example.com",
+        friendCode = "KITH-4829",
+        driveConnected = true
+    )
+
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Ready(currentUser))
+    override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _friends = MutableStateFlow<List<Friend>>(emptyList())
+    override val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
+
+    private val _groups = MutableStateFlow<List<FriendGroup>>(emptyList())
+    override val groups: StateFlow<List<FriendGroup>> = _groups.asStateFlow()
+
+    private val _snaps = MutableStateFlow<List<SnapItem>>(emptyList())
+    override val snaps: StateFlow<List<SnapItem>> = _snaps.asStateFlow()
+
+    private val _friendMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
+    override val friendMemories: StateFlow<List<MemoryBubble>> = _friendMemories.asStateFlow()
+
+    private val _groupMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
+    override val groupMemories: StateFlow<List<MemoryBubble>> = _groupMemories.asStateFlow()
+
+    private val issuedInvites = mutableSetOf("JOIN-DEMO")
+    private val localMediaBySnapId = LinkedHashMap<String, Pair<ByteArray, ByteArray?>>()
+
+    private val directoryByCode = mapOf(
+        "KITH-9012" to Friend(
+            uid = "uid_ria",
+            displayName = "Ria",
+            email = "ria@example.com",
+            friendCode = "KITH-9012"
+        ),
+        "KITH-3341" to Friend(
+            uid = "uid_sam",
+            displayName = "Sam",
+            email = "sam@example.com",
+            friendCode = "KITH-3341"
+        ),
+        "KITH-7710" to Friend(
+            uid = "uid_dev",
+            displayName = "Dev",
+            email = "dev@example.com",
+            friendCode = "KITH-7710"
+        ),
+        "KITH-5520" to Friend(
+            uid = "uid_nina",
+            displayName = "Nina",
+            email = "nina@example.com",
+            friendCode = "KITH-5520"
+        )
+    )
+
+    init {
+        if (seedSampleData) {
+            seedDefaults()
+        }
+    }
+
+    private fun seedDefaults() {
+        val now = System.currentTimeMillis()
+        vault.savePassphrase("uid_ria", "aurora-maple-7")
+        vault.savePassphrase("uid_sam", "filter-coffee-3")
+
+        _friends.value = listOf(
+            Friend(
+                uid = "uid_ria",
+                displayName = "Ria",
+                email = "ria@example.com",
+                friendCode = "KITH-9012",
+                hasPassphraseConfigured = true
+            ),
+            Friend(
+                uid = "uid_sam",
+                displayName = "Sam",
+                email = "sam@example.com",
+                friendCode = "KITH-3341",
+                hasPassphraseConfigured = true
+            ),
+            Friend(
+                uid = "uid_dev",
+                displayName = "Dev",
+                email = "dev@example.com",
+                friendCode = "KITH-7710",
+                hasPassphraseConfigured = false
+            )
+        )
+
+        _groups.value = listOf(
+            FriendGroup(
+                id = "grp_weekend",
+                name = "Weekend Crew",
+                memberUids = listOf("uid_me", "uid_ria", "uid_sam"),
+                createdByUid = "uid_me",
+                createdAtEpochMs = now - 86_400_000L * 4
+            )
+        )
+
+        _snaps.value = listOf(
+            SnapItem(
+                id = "snap_1",
+                senderUid = "uid_ria",
+                senderName = "Ria",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.DUAL_PHOTO,
+                caption = "Evening tea on the terrace",
+                createdAtEpochMs = now - 35 * 60_000L,
+                viewedByMe = false
+            ),
+            SnapItem(
+                id = "snap_2",
+                senderUid = "uid_sam",
+                senderName = "Sam",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.VIDEO_PIP,
+                caption = "3s rain check outside the lab",
+                durationMs = 2_800L,
+                createdAtEpochMs = now - 3 * 3_600_000L,
+                viewedByMe = false,
+                reactionBadge = "100"
+            ),
+            SnapItem(
+                id = "snap_3",
+                senderUid = "uid_me",
+                senderName = "Arun",
+                recipientUids = listOf("uid_ria"),
+                mediaType = SnapMediaType.DUAL_PHOTO,
+                caption = "Late night soldering bench",
+                createdAtEpochMs = now - 26 * 3_600_000L,
+                viewedByMe = true
+            ),
+            SnapItem(
+                id = "snap_4",
+                senderUid = "uid_me",
+                senderName = "Arun",
+                recipientUids = listOf("uid_ria", "uid_sam"),
+                groupId = "grp_weekend",
+                groupName = "Weekend Crew",
+                mediaType = SnapMediaType.VIDEO_PIP,
+                caption = "Trail head before sunrise",
+                durationMs = 3_000L,
+                createdAtEpochMs = now - 48 * 3_600_000L,
+                viewedByMe = true
+            )
+        )
+        recomputeMemories()
+    }
+
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<Unit> {
+        _authState.value = AuthState.Ready(currentUser)
+        return Result.success(Unit)
+    }
+
+    override suspend fun signOut() {
+        _authState.value = AuthState.SignedOut
+    }
+
+    override suspend fun createAppInviteCode(): Result<String> {
+        val code = generateInviteCode()
+        issuedInvites.add(code)
+        return Result.success(code)
+    }
+
+    override suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit> {
+        val normalized = KithDomainRules.normalizeFriendCode(inviteCode)
+        if (!issuedInvites.remove(normalized)) {
+            return Result.failure(IllegalArgumentException("Invalid or already used invite code"))
+        }
+        _authState.value = AuthState.Ready(currentUser)
+        return Result.success(Unit)
+    }
+
+    override suspend fun connectGoogleDrive(accessToken: String): Result<String> {
+        if (accessToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing Drive token"))
+        }
+        currentUser = currentUser.copy(driveConnected = true)
+        if (_authState.value is AuthState.Ready) {
+            _authState.value = AuthState.Ready(currentUser)
+        }
+        return Result.success("local_kith_folder")
+    }
+
+    override suspend fun disconnectGoogleDrive(): Result<Unit> {
+        currentUser = currentUser.copy(driveConnected = false)
+        if (_authState.value is AuthState.Ready) {
+            _authState.value = AuthState.Ready(currentUser)
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun addFriendByCode(friendCode: String): Result<Friend> {
+        val normalized = KithDomainRules.normalizeFriendCode(friendCode)
+        if (normalized.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter a friend code like KITH-5520"))
+        }
+        val existingRemoved = _friends.value.firstOrNull {
+            it.friendCode == normalized && it.status == FriendStatus.REMOVED
+        }
+        if (existingRemoved != null) {
+            val reactivated = existingRemoved.copy(status = FriendStatus.ACTIVE)
+            _friends.update { list -> list.map { if (it.uid == reactivated.uid) reactivated else it } }
+            recomputeMemories()
+            return Result.success(reactivated)
+        }
+
+        val alreadyActive = _friends.value.firstOrNull {
+            it.friendCode == normalized && it.status == FriendStatus.ACTIVE
+        }
+        if (alreadyActive != null) {
+            return Result.failure(IllegalStateException("${alreadyActive.displayName} is already your friend"))
+        }
+
+        val match = directoryByCode[normalized]
+            ?: return Result.failure(IllegalArgumentException("No allowlisted friend found for $normalized"))
+
+        val added = match.copy(hasPassphraseConfigured = vault.hasPassphrase(match.uid))
+        _friends.update { it + added }
+        recomputeMemories()
+        return Result.success(added)
+    }
+
+    override suspend fun removeFriend(friendUid: String): Result<Unit> {
+        _friends.update { list ->
+            list.map { friend ->
+                if (friend.uid == friendUid) friend.copy(status = FriendStatus.REMOVED) else friend
+            }
+        }
+        _groups.update { list ->
+            list.map { group ->
+                group.copy(memberUids = group.memberUids.filterNot { it == friendUid })
+            }
+        }
+        recomputeMemories()
+        return Result.success(Unit)
+    }
+
+    override suspend fun setFriendPassphrase(friendUid: String, passphrase: String): Result<Unit> {
+        if (passphrase.isBlank()) {
+            return Result.failure(IllegalArgumentException("Passphrase cannot be blank"))
+        }
+        vault.savePassphrase(friendUid, passphrase.trim())
+        _friends.update { list ->
+            list.map { if (it.uid == friendUid) it.copy(hasPassphraseConfigured = true) else it }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun createGroup(name: String, memberUids: List<String>): Result<FriendGroup> {
+        val cleanName = KithDomainRules.sanitizeGroupName(name)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Group name cannot be empty"))
+        }
+        val activeFriendUids = _friends.value
+            .filter { it.status == FriendStatus.ACTIVE }
+            .map { it.uid }
+            .toSet()
+        val selectedMembers = memberUids.filter { it in activeFriendUids }.distinct()
+        if (selectedMembers.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Pick at least one friend for the group"))
+        }
+
+        val group = FriendGroup(
+            id = "grp_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            memberUids = (listOf(currentUser.uid) + selectedMembers).distinct(),
+            createdByUid = currentUser.uid,
+            createdAtEpochMs = System.currentTimeMillis()
+        )
+        _groups.update { listOf(group) + it }
+        recomputeMemories()
+        return Result.success(group)
+    }
+
+    override suspend fun sendSnap(
+        mediaType: SnapMediaType,
+        primaryBytes: ByteArray,
+        reactionBytes: ByteArray?,
+        caption: String,
+        captionDesign: CaptionDesign,
+        durationMs: Long,
+        pipCorner: PipCorner,
+        recipientFriendUids: List<String>,
+        groupId: String?
+    ): Result<SnapItem> {
+        if (!currentUser.driveConnected) {
+            return Result.failure(IllegalStateException("Connect your Google Drive in Memories -> Settings first"))
+        }
+        val activeIds = _friends.value.filter { it.status == FriendStatus.ACTIVE }.map { it.uid }.toSet()
+        val group = groupId?.let { id -> _groups.value.firstOrNull { it.id == id } }
+        val resolvedRecipients = (group?.memberUids?.filter { it != currentUser.uid } ?: recipientFriendUids)
+            .filter { it in activeIds }
+            .distinct()
+
+        if (resolvedRecipients.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one active friend or group"))
+        }
+
+        val secrets = LinkedHashMap<String, KithEnvelopeCrypto.FriendPassphrase>()
+        for (uid in resolvedRecipients) {
+            val secret = vault.getPassphrase(uid)
+                ?: return Result.failure(
+                    IllegalStateException("Set an encryption password for all selected friends first")
+                )
+            secrets[uid] = secret
+        }
+
+        val cleanCaption = KithDomainRules.sanitizeCaption(caption)
+        val clampedDuration = if (mediaType == SnapMediaType.VIDEO_PIP) {
+            KithDomainRules.clampVideoDurationMs(durationMs)
+        } else {
+            0L
+        }
+        val now = System.currentTimeMillis()
+        val bundle = SnapBundleCodec.pack(
+            manifest = SnapManifest(
+                mediaType = mediaType.name,
+                caption = cleanCaption,
+                captionDesign = captionDesign.normalized(),
+                createdAtEpochMs = now,
+                durationMs = clampedDuration,
+                pipPosition = pipCorner.name
+            ),
+            primaryMediaBytes = primaryBytes,
+            reactionPhotoBytes = reactionBytes
+        )
+        crypto.encryptSnapBundle(bundle, secrets)
+
+        val snapId = "snap_${UUID.randomUUID().toString().take(8)}"
+        localMediaBySnapId[snapId] = primaryBytes to reactionBytes
+
+        val item = SnapItem(
+            id = snapId,
+            senderUid = currentUser.uid,
+            senderName = currentUser.displayName,
+            recipientUids = resolvedRecipients,
+            groupId = group?.id,
+            groupName = group?.name,
+            mediaType = mediaType,
+            caption = cleanCaption,
+            captionDesign = captionDesign.normalized(),
+            durationMs = clampedDuration,
+            createdAtEpochMs = now,
+            driveFileId = "local_${UUID.randomUUID().toString().take(8)}",
+            viewedByMe = true,
+            pipCorner = pipCorner
+        )
+        _snaps.update { listOf(item) + it }
+        recomputeMemories()
+        return Result.success(item)
+    }
+
+    override suspend fun loadSnapMedia(
+        snap: SnapItem,
+        overridePassphrase: String?
+    ): SnapDecodeResult {
+        val stored = localMediaBySnapId[snap.id]
+        val primaryBytes = stored?.first ?: renderSamplePreviewJpeg(snap.senderName, snap.caption)
+        val reactionBytes = stored?.second
+        return SnapDecodeResult.Ready(
+            mediaType = snap.mediaType,
+            primaryBytes = primaryBytes,
+            reactionBytes = reactionBytes,
+            caption = snap.caption,
+            captionDesign = snap.captionDesign,
+            durationMs = snap.durationMs,
+            pipCorner = snap.pipCorner
+        )
+    }
+
+    override suspend fun markSnapViewed(snapId: String) {
+        _snaps.update { list ->
+            list.map { if (it.id == snapId) it.copy(viewedByMe = true) else it }
+        }
+        recomputeMemories()
+    }
+
+    override suspend fun setReactionBadge(snapId: String, badge: String?) {
+        _snaps.update { list ->
+            list.map { if (it.id == snapId) it.copy(reactionBadge = badge) else it }
+        }
+        recomputeMemories()
+    }
+
+    private fun recomputeMemories() {
+        _friendMemories.value = KithDomainRules.buildFriendMemoryBubbles(
+            currentUserUid = currentUser.uid,
+            friends = _friends.value,
+            snaps = _snaps.value
+        )
+        _groupMemories.value = KithDomainRules.buildGroupMemoryBubbles(
+            currentUserUid = currentUser.uid,
+            friends = _friends.value,
+            groups = _groups.value,
+            snaps = _snaps.value
+        )
+    }
+
+    private fun renderSamplePreviewJpeg(sender: String, caption: String): ByteArray {
+        val bmp = Bitmap.createBitmap(720, 960, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(22, 32, 38))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(79, 209, 165)
+            textSize = 44f
+        }
+        canvas.drawText(sender, 60f, 440f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 30f
+        canvas.drawText(caption.ifBlank { "Sample preview snap" }, 60f, 500f, paint)
+        return ByteArrayOutputStream().use { out ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            out.toByteArray()
+        }
+    }
+}
+
+/**
+ * Pure Firebase Spark-compatible + BYO Google Drive repository:
+ * - AuthN/AuthZ via Firebase Google Sign-In + allowlist + member-issued `invites/{code}`
+ * - Live Firestore snapshot listeners for friends, groups, and incoming/outgoing snaps
+ * - Encrypted `.bin` blobs stored strictly inside each sender's own `My Drive/Kith/` folder
+ */
+class FirebaseKithRepository(
+    context: Context,
+    private val driveClient: GoogleDriveStorageClient = GoogleDriveStorageClient(),
+    private val crypto: KithEnvelopeCrypto = KithEnvelopeCrypto(),
+    private val vault: FriendPassphraseVault = AndroidKeystoreFriendVault(context),
+    private val drivePrefs: DriveConnectionPrefs = DriveConnectionPrefs(context)
+) : KithRepository {
+
+    private val appContext = context.applicationContext
+    override val isFirebaseConfigured: Boolean = FirebaseApp.getApps(appContext).isNotEmpty()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val auth by lazy { FirebaseAuth.getInstance() }
+    private val firestore by lazy { FirebaseFirestore.getInstance() }
+    private var cachedDriveToken: String? = null
+    private val registrations = mutableListOf<ListenerRegistration>()
+
+    private var rawIncomingSnaps: List<SnapItem> = emptyList()
+    private var rawOutgoingSnaps: List<SnapItem> = emptyList()
+
+    private val _authState = MutableStateFlow<AuthState>(
+        if (isFirebaseConfigured && auth.currentUser != null) AuthState.Loading else AuthState.SignedOut
+    )
+    override val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _friends = MutableStateFlow<List<Friend>>(emptyList())
+    override val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
+
+    private val _groups = MutableStateFlow<List<FriendGroup>>(emptyList())
+    override val groups: StateFlow<List<FriendGroup>> = _groups.asStateFlow()
+
+    private val _snaps = MutableStateFlow<List<SnapItem>>(emptyList())
+    override val snaps: StateFlow<List<SnapItem>> = _snaps.asStateFlow()
+
+    private val _friendMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
+    override val friendMemories: StateFlow<List<MemoryBubble>> = _friendMemories.asStateFlow()
+
+    private val _groupMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
+    override val groupMemories: StateFlow<List<MemoryBubble>> = _groupMemories.asStateFlow()
+
+    init {
+        if (isFirebaseConfigured && auth.currentUser != null) {
+            scope.launch {
+                runCatching { bootstrapSignedInUser() }
+                    .onFailure { _authState.value = AuthState.SignedOut }
+            }
+        }
+    }
+
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Add app/google-services.json first to connect Firebase." }
+        _authState.value = AuthState.Loading
+        val credential = GoogleAuthProvider.getCredential(idToken, null)
+        auth.signInWithCredential(credential).await()
+        bootstrapSignedInUser()
+    }.onFailure {
+        // A failed sign-in must return to the action screen instead of leaving
+        // the UI stuck on Loading after the exception is shown in a snackbar.
+        _authState.value = AuthState.SignedOut
+    }
+
+    private suspend fun bootstrapSignedInUser() {
+        val firebaseUser = auth.currentUser ?: run {
+            _authState.value = AuthState.SignedOut
+            return
+        }
+        val email = firebaseUser.email.orEmpty().lowercase()
+        val allowDoc = firestore.collection("allowlist").document(email).get().await()
+        if (!allowDoc.exists()) {
+            detachListeners()
+            _authState.value = AuthState.InviteRequired(email)
+            return
+        }
+
+        val userDoc = firestore.collection("users").document(firebaseUser.uid).get().await()
+        val friendCode = userDoc.getString("friendCode")
+            ?: "KITH-${firebaseUser.uid.take(4).uppercase()}"
+        val remoteDriveConnected = userDoc.getBoolean("driveConnected") == true
+        val localDriveConnected = drivePrefs.isDriveConnected(firebaseUser.uid)
+        val isDriveLinked = localDriveConnected || remoteDriveConnected || !cachedDriveToken.isNullOrBlank()
+
+        if (isDriveLinked && !localDriveConnected) {
+            val remoteFolder = userDoc.getString("driveFolderId").orEmpty()
+            drivePrefs.saveConnected(firebaseUser.uid, remoteFolder)
+        }
+
+        val user = KithUser(
+            uid = firebaseUser.uid,
+            displayName = firebaseUser.displayName ?: email.substringBefore("@"),
+            email = email,
+            friendCode = friendCode,
+            driveConnected = isDriveLinked
+        )
+        val batch = firestore.batch()
+        batch.set(
+            firestore.collection("users").document(user.uid),
+            mapOf(
+                "displayName" to user.displayName,
+                "email" to user.email,
+                "friendCode" to user.friendCode,
+                "driveConnected" to isDriveLinked
+            ),
+            com.google.firebase.firestore.SetOptions.merge()
+        )
+        batch.set(
+            firestore.collection("friendCodes").document(user.friendCode),
+            mapOf(
+                "uid" to user.uid,
+                "displayName" to user.displayName,
+                "email" to user.email
+            )
+        )
+        batch.commit().await()
+        _authState.value = AuthState.Ready(user)
+        attachListeners(user.uid)
+
+        // Restore only the Drive link state here. Requesting OAuth during every app
+        // bootstrap can show the account/consent selector again. Tokens are refreshed
+        // lazily by resolveFreshDriveToken() when the user actually sends a snap.
+    }
+
+    override suspend fun signOut() {
+        detachListeners()
+        cachedDriveToken = null
+        if (isFirebaseConfigured) {
+            auth.signOut()
+        }
+        _friends.value = emptyList()
+        _groups.value = emptyList()
+        _snaps.value = emptyList()
+        _friendMemories.value = emptyList()
+        _groupMemories.value = emptyList()
+        _authState.value = AuthState.SignedOut
+    }
+
+    override suspend fun createAppInviteCode(): Result<String> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val user = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val code = generateInviteCode()
+        firestore.collection("invites").document(code).set(
+            mapOf(
+                "createdByUid" to user.uid,
+                "createdByName" to user.displayName,
+                "used" to false,
+                "createdAtEpochMs" to System.currentTimeMillis()
+            )
+        ).await()
+        code
+    }
+
+    override suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val firebaseUser = auth.currentUser ?: error("Sign in with Google first")
+        val email = firebaseUser.email.orEmpty().lowercase()
+        val code = KithDomainRules.normalizeFriendCode(inviteCode)
+        require(code.isNotBlank()) { "Enter a valid invite code" }
+
+        val inviteRef = firestore.collection("invites").document(code)
+        val inviteSnap = inviteRef.get().await()
+        check(inviteSnap.exists()) { "Invite code not found" }
+        check(inviteSnap.getBoolean("used") == false) { "Invite code has already been used" }
+
+        val inviterUid = inviteSnap.getString("createdByUid").orEmpty()
+        val now = System.currentTimeMillis()
+        val batch = firestore.batch()
+        batch.update(
+            inviteRef,
+            mapOf(
+                "used" to true,
+                "usedByUid" to firebaseUser.uid,
+                "usedAtEpochMs" to now
+            )
+        )
+        batch.set(
+            firestore.collection("allowlist").document(email),
+            mapOf(
+                "inviteCode" to code,
+                "invitedByUid" to inviterUid,
+                "joinedAtEpochMs" to now
+            )
+        )
+        batch.commit().await()
+
+        bootstrapSignedInUser()
+
+        // Auto-connect the new user with the friend who invited them if available.
+        if (inviterUid.isNotBlank() && inviterUid != firebaseUser.uid) {
+            runCatching {
+                val inviterDoc = firestore.collection("users").document(inviterUid).get().await()
+                val inviterCode = inviterDoc.getString("friendCode").orEmpty()
+                if (inviterCode.isNotBlank()) {
+                    addFriendByCode(inviterCode)
+                }
+            }
+        }
+    }
+
+    override suspend fun connectGoogleDrive(accessToken: String): Result<String> = runCatching {
+        check(accessToken.isNotBlank()) { "Missing Google Drive access token" }
+        val user = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val folderId = driveClient.ensureRootKithFolder(accessToken).getOrThrow()
+        cachedDriveToken = accessToken
+        drivePrefs.saveConnected(user.uid, folderId)
+        firestore.collection("users").document(user.uid).set(
+            mapOf(
+                "driveConnected" to true,
+                "driveFolderId" to folderId
+            ),
+            com.google.firebase.firestore.SetOptions.merge()
+        ).await()
+        _authState.value = AuthState.Ready(user.copy(driveConnected = true))
+        folderId
+    }
+
+    override suspend fun disconnectGoogleDrive(): Result<Unit> = runCatching {
+        cachedDriveToken = null
+        val user = (_authState.value as? AuthState.Ready)?.user
+        if (user != null) {
+            drivePrefs.clearConnected(user.uid)
+            runCatching {
+                firestore.collection("users").document(user.uid).set(
+                    mapOf("driveConnected" to false),
+                    com.google.firebase.firestore.SetOptions.merge()
+                ).await()
+            }
+            _authState.value = AuthState.Ready(user.copy(driveConnected = false))
+        }
+    }
+
+    override suspend fun addFriendByCode(friendCode: String): Result<Friend> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val current = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val normalized = KithDomainRules.normalizeFriendCode(friendCode)
+        require(normalized.isNotBlank()) { "Friend code cannot be blank" }
+
+        val codeDoc = firestore.collection("friendCodes").document(normalized).get().await()
+        check(codeDoc.exists()) { "No allowlisted friend found for $normalized" }
+
+        val targetUid = codeDoc.getString("uid") ?: error("Invalid friend code doc")
+        check(targetUid != current.uid) { "Cannot add yourself as a friend" }
+        val targetName = codeDoc.getString("displayName") ?: "Friend"
+        val targetEmail = codeDoc.getString("email") ?: ""
+
+        val now = System.currentTimeMillis()
+        val batch = firestore.batch()
+        batch.set(
+            firestore.collection("users").document(current.uid)
+                .collection("friends").document(targetUid),
+            mapOf(
+                "uid" to targetUid,
+                "displayName" to targetName,
+                "email" to targetEmail,
+                "friendCode" to normalized,
+                "status" to FriendStatus.ACTIVE.name,
+                "updatedAtEpochMs" to now
+            )
+        )
+        batch.set(
+            firestore.collection("users").document(targetUid)
+                .collection("friends").document(current.uid),
+            mapOf(
+                "uid" to current.uid,
+                "displayName" to current.displayName,
+                "email" to current.email,
+                "friendCode" to current.friendCode,
+                "status" to FriendStatus.ACTIVE.name,
+                "updatedAtEpochMs" to now
+            )
+        )
+        batch.commit().await()
+
+        Friend(
+            uid = targetUid,
+            displayName = targetName,
+            email = targetEmail,
+            friendCode = normalized,
+            hasPassphraseConfigured = vault.hasPassphrase(targetUid)
+        )
+    }
+
+    override suspend fun removeFriend(friendUid: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val uid = auth.currentUser?.uid ?: error("Not signed in")
+        firestore.collection("users").document(uid)
+            .collection("friends").document(friendUid)
+            .update("status", FriendStatus.REMOVED.name)
+            .await()
+    }
+
+    override suspend fun setFriendPassphrase(friendUid: String, passphrase: String): Result<Unit> = runCatching {
+        vault.savePassphrase(friendUid, passphrase.trim())
+        _friends.update { list ->
+            list.map { if (it.uid == friendUid) it.copy(hasPassphraseConfigured = true) else it }
+        }
+    }
+
+    override suspend fun createGroup(name: String, memberUids: List<String>): Result<FriendGroup> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val uid = auth.currentUser?.uid ?: error("Not signed in")
+        val cleanName = KithDomainRules.sanitizeGroupName(name)
+        val docRef = firestore.collection("groups").document()
+        val now = System.currentTimeMillis()
+        val group = FriendGroup(
+            id = docRef.id,
+            name = cleanName,
+            memberUids = (listOf(uid) + memberUids).distinct(),
+            createdByUid = uid,
+            createdAtEpochMs = now
+        )
+        docRef.set(
+            mapOf(
+                "name" to group.name,
+                "memberUids" to group.memberUids,
+                "createdByUid" to group.createdByUid,
+                "createdAtEpochMs" to group.createdAtEpochMs
+            )
+        ).await()
+        group
+    }
+
+    override suspend fun sendSnap(
+        mediaType: SnapMediaType,
+        primaryBytes: ByteArray,
+        reactionBytes: ByteArray?,
+        caption: String,
+        captionDesign: CaptionDesign,
+        durationMs: Long,
+        pipCorner: PipCorner,
+        recipientFriendUids: List<String>,
+        groupId: String?
+    ): Result<SnapItem> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val user = (authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val driveToken = resolveFreshDriveToken(user)
+            ?: error("Connect your Google Drive in Memories -> Settings first")
+
+        val resolvedGroup = groupId?.let { id -> _groups.value.firstOrNull { it.id == id } }
+        val resolvedRecipients = (resolvedGroup?.memberUids?.filter { it != user.uid } ?: recipientFriendUids)
+            .distinct()
+        require(resolvedRecipients.isNotEmpty()) { "Pick at least one recipient" }
+
+        val secrets = resolvedRecipients.associateWith { uid ->
+            vault.getPassphrase(uid) ?: error("Missing encryption passphrase for friend $uid")
+        }
+
+        val now = System.currentTimeMillis()
+        val clampedDuration = if (mediaType == SnapMediaType.VIDEO_PIP) {
+            KithDomainRules.clampVideoDurationMs(durationMs)
+        } else {
+            0L
+        }
+        val bundle = SnapBundleCodec.pack(
+            manifest = SnapManifest(
+                mediaType = mediaType.name,
+                caption = caption,
+                captionDesign = captionDesign.normalized(),
+                createdAtEpochMs = now,
+                durationMs = clampedDuration,
+                pipPosition = pipCorner.name
+            ),
+            primaryMediaBytes = primaryBytes,
+            reactionPhotoBytes = reactionBytes
+        )
+        val encrypted = crypto.encryptSnapBundle(bundle, secrets)
+        val uuidName = "${UUID.randomUUID()}.bin"
+
+        val uploaded = try {
+            driveClient.uploadToUserDrive(
+                accessToken = driveToken,
+                encryptedBytes = encrypted.encryptedBlob,
+                uuidFileName = uuidName
+            ).getOrThrow()
+        } catch (err: Throwable) {
+            // If cached access token expired, silently refresh once and retry.
+            val refreshed = refreshDriveTokenSilently()
+            if (refreshed != null && refreshed != driveToken) {
+                driveClient.uploadToUserDrive(
+                    accessToken = refreshed,
+                    encryptedBytes = encrypted.encryptedBlob,
+                    uuidFileName = uuidName
+                ).getOrThrow()
+            } else {
+                throw err
+            }
+        }
+
+        val snapDoc = firestore.collection("snaps").document()
+        val batch = firestore.batch()
+        batch.set(
+            snapDoc,
+            mapOf(
+                "senderUid" to user.uid,
+                "senderName" to user.displayName,
+                "recipientUids" to resolvedRecipients,
+                "groupId" to resolvedGroup?.id,
+                "groupName" to resolvedGroup?.name,
+                "mediaType" to mediaType.name,
+                "captionFont" to captionDesign.font.name,
+                "captionBold" to captionDesign.bold,
+                "captionItalic" to captionDesign.italic,
+                "captionUnderline" to captionDesign.underline,
+                "captionGlow" to captionDesign.glow,
+                "captionX" to captionDesign.x,
+                "captionY" to captionDesign.y,
+                "captionScale" to captionDesign.scale,
+                "captionRotation" to captionDesign.rotation,
+                "durationMs" to clampedDuration,
+                "driveFileId" to uploaded.driveFileId,
+                "createdAtEpochMs" to now,
+                "pipCorner" to pipCorner.name
+            )
+        )
+        for ((recipientUid, envelope) in encrypted.keyEnvelopes) {
+            batch.set(
+                snapDoc.collection("keys").document(recipientUid),
+                mapOf(
+                    "wrappedCekBase64" to envelope.wrappedCekBase64,
+                    "cekIvBase64" to envelope.cekIvBase64,
+                    "kdfSaltBase64" to envelope.kdfSaltBase64,
+                    "kdfIterations" to envelope.kdfIterations,
+                    "keyVersion" to envelope.keyVersion
+                )
+            )
+        }
+        batch.commit().await()
+
+        // Cache sender's own decrypted bytes locally so their Memory bubble opens immediately.
+        cacheDecryptedSnap(snapDoc.id, bundle)
+
+        SnapItem(
+            id = snapDoc.id,
+            senderUid = user.uid,
+            senderName = user.displayName,
+            recipientUids = resolvedRecipients,
+            groupId = resolvedGroup?.id,
+            groupName = resolvedGroup?.name,
+            mediaType = mediaType,
+            caption = KithDomainRules.sanitizeCaption(caption),
+            captionDesign = captionDesign.normalized(),
+            durationMs = clampedDuration,
+            createdAtEpochMs = now,
+            driveFileId = uploaded.driveFileId,
+            viewedByMe = true,
+            pipCorner = pipCorner
+        )
+    }
+
+    override suspend fun loadSnapMedia(
+        snap: SnapItem,
+        overridePassphrase: String?
+    ): SnapDecodeResult = withContext(Dispatchers.IO) {
+        readCachedSnap(snap)?.let { return@withContext it }
+
+        val user = (authState.value as? AuthState.Ready)?.user
+            ?: return@withContext SnapDecodeResult.Error("Not signed in")
+
+        if (snap.driveFileId.isBlank()) {
+            return@withContext SnapDecodeResult.Error("Snap has no Drive file reference")
+        }
+
+        val passphrase = overridePassphrase?.trim()?.takeIf { it.isNotEmpty() }
+            ?: vault.getPassphrase(snap.senderUid)?.passphrase
+            ?: return@withContext SnapDecodeResult.PassphraseRequired
+
+        val keyDoc = runCatching {
+            firestore.collection("snaps").document(snap.id)
+                .collection("keys").document(user.uid)
+                .get().await()
+        }.getOrElse {
+            return@withContext SnapDecodeResult.Error("Failed to fetch decryption envelope")
+        }
+
+        if (!keyDoc.exists()) {
+            return@withContext SnapDecodeResult.Error("No decryption key found for this account")
+        }
+
+        val envelope = KithEnvelopeCrypto.WrappedKeyEnvelope(
+            wrappedCekBase64 = keyDoc.getString("wrappedCekBase64").orEmpty(),
+            cekIvBase64 = keyDoc.getString("cekIvBase64").orEmpty(),
+            kdfSaltBase64 = keyDoc.getString("kdfSaltBase64").orEmpty(),
+            kdfIterations = (keyDoc.getLong("kdfIterations") ?: 310_000L).toInt(),
+            keyVersion = (keyDoc.getLong("keyVersion") ?: 1L).toInt()
+        )
+
+        val encryptedBlob = driveClient.downloadEncryptedBlob(snap.driveFileId).getOrElse { err ->
+            return@withContext SnapDecodeResult.Error(err.message ?: "Drive download failed")
+        }
+
+        val decryptedZip = try {
+            crypto.decryptSnapBundle(encryptedBlob, envelope, passphrase)
+        } catch (_: AEADBadTagException) {
+            return@withContext SnapDecodeResult.PassphraseRequired
+        } catch (err: Throwable) {
+            return@withContext SnapDecodeResult.Error(err.message ?: "Decryption failed")
+        }
+
+        // Persist working passphrase in local Keystore vault for this sender.
+        if (overridePassphrase != null) {
+            vault.savePassphrase(snap.senderUid, passphrase, envelope.keyVersion)
+            _friends.update { list ->
+                list.map { if (it.uid == snap.senderUid) it.copy(hasPassphraseConfigured = true) else it }
+            }
+        }
+
+        cacheDecryptedSnap(snap.id, decryptedZip)
+        val decoded = SnapBundleCodec.unpack(decryptedZip)
+        SnapDecodeResult.Ready(
+            mediaType = runCatching { SnapMediaType.valueOf(decoded.manifest.mediaType) }
+                .getOrDefault(snap.mediaType),
+            primaryBytes = decoded.primaryMediaBytes,
+            reactionBytes = decoded.reactionPhotoBytes,
+            caption = decoded.manifest.caption,
+            captionDesign = decoded.manifest.captionDesign.normalized(),
+            durationMs = decoded.manifest.durationMs,
+            pipCorner = runCatching { PipCorner.valueOf(decoded.manifest.pipPosition) }
+                .getOrDefault(snap.pipCorner)
+        )
+    }
+
+    override suspend fun markSnapViewed(snapId: String) {
+        if (!isFirebaseConfigured) return
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            firestore.collection("snaps").document(snapId)
+                .collection("keys").document(uid)
+                .update("viewedAtEpochMs", System.currentTimeMillis())
+                .await()
+        }
+    }
+
+    override suspend fun setReactionBadge(snapId: String, badge: String?) {
+        if (!isFirebaseConfigured) return
+        runCatching {
+            firestore.collection("snaps").document(snapId)
+                .update("reactionBadge", badge)
+                .await()
+        }
+    }
+
+    private fun attachListeners(uid: String) {
+        detachListeners()
+
+        registrations += firestore.collection("users").document(uid)
+            .collection("friends")
+            .addSnapshotListener { snapshot, _ ->
+                if (snapshot == null) return@addSnapshotListener
+                _friends.value = snapshot.documents.mapNotNull { doc ->
+                    val fUid = doc.getString("uid") ?: doc.id
+                    val status = runCatching {
+                        FriendStatus.valueOf(doc.getString("status") ?: FriendStatus.ACTIVE.name)
+                    }.getOrDefault(FriendStatus.ACTIVE)
+                    Friend(
+                        uid = fUid,
+                        displayName = doc.getString("displayName") ?: "Friend",
+                        email = doc.getString("email").orEmpty(),
+                        friendCode = doc.getString("friendCode").orEmpty(),
+                        status = status,
+                        hasPassphraseConfigured = vault.hasPassphrase(fUid)
+                    )
+                }
+                recomputeMemories(uid)
+            }
+
+        registrations += firestore.collection("groups")
+            .whereArrayContains("memberUids", uid)
+            .addSnapshotListener { snapshot, _ ->
+                if (snapshot == null) return@addSnapshotListener
+                _groups.value = snapshot.documents.map { doc ->
+                    @Suppress("UNCHECKED_CAST")
+                    val members = (doc.get("memberUids") as? List<String>).orEmpty()
+                    FriendGroup(
+                        id = doc.id,
+                        name = doc.getString("name") ?: "Group",
+                        memberUids = members,
+                        createdByUid = doc.getString("createdByUid").orEmpty(),
+                        createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: 0L
+                    )
+                }
+                recomputeMemories(uid)
+            }
+
+        registrations += firestore.collection("snaps")
+            .whereArrayContains("recipientUids", uid)
+            .addSnapshotListener { snapshot, _ ->
+                if (snapshot == null) return@addSnapshotListener
+                rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+                mergeAndRecomputeSnaps(uid)
+            }
+
+        registrations += firestore.collection("snaps")
+            .whereEqualTo("senderUid", uid)
+            .addSnapshotListener { snapshot, _ ->
+                if (snapshot == null) return@addSnapshotListener
+                rawOutgoingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+                mergeAndRecomputeSnaps(uid)
+            }
+    }
+
+    private fun parseSnapDoc(doc: com.google.firebase.firestore.DocumentSnapshot): SnapItem? {
+        val senderUid = doc.getString("senderUid") ?: return null
+        @Suppress("UNCHECKED_CAST")
+        val recipients = (doc.get("recipientUids") as? List<String>).orEmpty()
+        val mediaType = runCatching {
+            SnapMediaType.valueOf(doc.getString("mediaType") ?: SnapMediaType.DUAL_PHOTO.name)
+        }.getOrDefault(SnapMediaType.DUAL_PHOTO)
+        val pipCorner = runCatching {
+            PipCorner.valueOf(doc.getString("pipCorner") ?: PipCorner.TOP_LEFT.name)
+        }.getOrDefault(PipCorner.TOP_LEFT)
+        val captionDesign = CaptionDesign(
+            font = runCatching {
+                CaptionFont.valueOf(doc.getString("captionFont") ?: CaptionFont.CLEAN.name)
+            }.getOrDefault(CaptionFont.CLEAN),
+            bold = doc.getBoolean("captionBold") ?: false,
+            italic = doc.getBoolean("captionItalic") ?: false,
+            underline = doc.getBoolean("captionUnderline") ?: false,
+            glow = doc.getBoolean("captionGlow") ?: false,
+            x = (doc.getDouble("captionX") ?: 0.5).toFloat(),
+            y = (doc.getDouble("captionY") ?: 0.82).toFloat(),
+            scale = (doc.getDouble("captionScale") ?: 1.0).toFloat(),
+            rotation = (doc.getDouble("captionRotation") ?: 0.0).toFloat()
+        )
+
+        return SnapItem(
+            id = doc.id,
+            senderUid = senderUid,
+            senderName = doc.getString("senderName") ?: "Friend",
+            recipientUids = recipients,
+            groupId = doc.getString("groupId"),
+            groupName = doc.getString("groupName"),
+            mediaType = mediaType,
+            caption = "",
+            captionDesign = captionDesign.normalized(),
+            durationMs = doc.getLong("durationMs") ?: 0L,
+            createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: 0L,
+            driveFileId = doc.getString("driveFileId").orEmpty(),
+            viewedByMe = false,
+            reactionBadge = doc.getString("reactionBadge"),
+            pipCorner = pipCorner
+        )
+    }
+
+    private fun mergeAndRecomputeSnaps(uid: String) {
+        val merged = (rawIncomingSnaps + rawOutgoingSnaps)
+            .associateBy { it.id }
+            .values
+            .sortedByDescending { it.createdAtEpochMs }
+        _snaps.value = merged
+        recomputeMemories(uid)
+    }
+
+    private fun recomputeMemories(uid: String) {
+        _friendMemories.value = KithDomainRules.buildFriendMemoryBubbles(
+            currentUserUid = uid,
+            friends = _friends.value,
+            snaps = _snaps.value
+        )
+        _groupMemories.value = KithDomainRules.buildGroupMemoryBubbles(
+            currentUserUid = uid,
+            friends = _friends.value,
+            groups = _groups.value,
+            snaps = _snaps.value
+        )
+    }
+
+    private fun detachListeners() {
+        registrations.forEach { it.remove() }
+        registrations.clear()
+    }
+
+    private fun cacheDecryptedSnap(snapId: String, bundleBytes: ByteArray) {
+        runCatching {
+            val dir = File(appContext.filesDir, "snaps/$snapId").apply { mkdirs() }
+            File(dir, "bundle.zip").writeBytes(bundleBytes)
+        }
+    }
+
+    private suspend fun resolveFreshDriveToken(user: KithUser): String? {
+        cachedDriveToken?.let { return it }
+        if (!user.driveConnected && !drivePrefs.isDriveConnected(user.uid)) return null
+        return refreshDriveTokenSilently()
+    }
+
+    private suspend fun refreshDriveTokenSilently(): String? {
+        return when (val outcome = GoogleDriveAuthHelper.requestDriveAccess(appContext)) {
+            is DriveAuthOutcome.Authorized -> {
+                cachedDriveToken = outcome.accessToken
+                outcome.accessToken
+            }
+            is DriveAuthOutcome.NeedsConsent, is DriveAuthOutcome.Failed -> null
+        }
+    }
+
+    private fun readCachedSnap(snap: SnapItem): SnapDecodeResult.Ready? {
+        val bundleFile = File(appContext.filesDir, "snaps/${snap.id}/bundle.zip")
+        if (!bundleFile.exists()) return null
+        return runCatching {
+            val decoded = SnapBundleCodec.unpack(bundleFile.readBytes())
+            SnapDecodeResult.Ready(
+                mediaType = runCatching { SnapMediaType.valueOf(decoded.manifest.mediaType) }
+                    .getOrDefault(snap.mediaType),
+                primaryBytes = decoded.primaryMediaBytes,
+                reactionBytes = decoded.reactionPhotoBytes,
+                caption = decoded.manifest.caption,
+                captionDesign = decoded.manifest.captionDesign.normalized(),
+                durationMs = decoded.manifest.durationMs,
+                pipCorner = runCatching { PipCorner.valueOf(decoded.manifest.pipPosition) }
+                    .getOrDefault(snap.pipCorner)
+            )
+        }.getOrNull()
+    }
+}
+
+private fun generateInviteCode(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val rng = SecureRandom()
+    val suffix = (1..6).map { alphabet[rng.nextInt(alphabet.length)] }.joinToString("")
+    return "JOIN-$suffix"
+}

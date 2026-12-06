@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kith - Private Moments for Close Friends</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111316;
+      color: #f2f4f7;
+      line-height: 1.6;
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 48px 20px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #17382d;
+      color: #4fd1a5;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    h1 { font-size: 36px; margin: 14px 0 8px; }
+    .card {
+      background: #181b20;
+      border: 1px solid #2e343d;
+      border-radius: 16px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    a { color: #4fd1a5; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer { margin-top: 40px; color: #a2abb5; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">Invite-Only Android App</span>
+    <h1>Kith</h1>
+    <p>
+      Kith is a private Android app for capturing dual front-and-rear photos and 3-second clips
+      to share with close friends and small groups. There is no text chat, feed algorithm, or
+      public discovery.
+    </p>
+    <div class="card">
+      <h2>How Kith handles your data</h2>
+      <ul>
+        <li><strong>Google Sign-In:</strong> Used solely to verify invite-only access and associate your friend code.</li>
+        <li><strong>Google Drive (<code>drive.file</code> scope):</strong> Kith creates a single <code>Kith/</code> folder at your Google Drive root to store your encrypted media files. Kith cannot read or list any other files on your Google Drive.</li>
+        <li><strong>On-device encryption:</strong> Photos, 3-second clips, and captions are encrypted on-device with AES-256-GCM before upload.</li>
+      </ul>
+    </div>
+    <footer>
+      <p>
+        <a href="/privacy.html">Privacy Policy</a> &middot;
+        <a href="/terms.html">Terms of Service</a> &middot;
+        Contact: <a href="mailto:[email removed]">[email removed]</a>
+      </p>
+    </footer>
+  </main>
+</body>
+</html>

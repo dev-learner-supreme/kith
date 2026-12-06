@@ -1,0 +1,1154 @@
+package com.arun.kith.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.arun.kith.camera.DualSnapComposer
+import com.arun.kith.data.model.CaptionDesign
+import com.arun.kith.data.model.Friend
+import com.arun.kith.data.model.FriendGroup
+import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.PipCorner
+import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.ui.CameraDraftState
+import com.arun.kith.ui.KithMotion
+import com.arun.kith.ui.media.FittedMediaBox
+import com.arun.kith.ui.media.rememberEncodedImageSize
+import com.arun.kith.ui.caption.CaptionLayer
+import com.arun.kith.ui.caption.CaptionStyleSheet
+import com.arun.kith.ui.rememberKithHaptics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+internal fun supportsFrontBackConcurrent(cameraPairs: List<List<Int>>): Boolean {
+    return cameraPairs.any { lenses ->
+        CameraSelector.LENS_FACING_BACK in lenses && CameraSelector.LENS_FACING_FRONT in lenses
+    }
+}
+
+internal fun createCameraPreview(context: Context): PreviewView {
+    return PreviewView(context).apply {
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        scaleType = PreviewView.ScaleType.FIT_CENTER
+    }
+}
+
+private class CameraControllerHolder {
+    var cameraProvider: ProcessCameraProvider? = null
+    var primaryImageCapture: ImageCapture? = null
+    var pipImageCapture: ImageCapture? = null
+    var videoCapture: VideoCapture<Recorder>? = null
+    var primaryPreviewView: PreviewView? = null
+    var pipPreviewView: PreviewView? = null
+    var isConcurrentBound: Boolean = false
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CameraScreen(
+    draft: CameraDraftState,
+    friends: List<Friend>,
+    groups: List<FriendGroup>,
+    driveConnected: Boolean,
+    onOpenDriveSettings: () -> Unit,
+    onMediaTypeChange: (SnapMediaType) -> Unit,
+    onToggleCamera: () -> Unit,
+    onTogglePipCorner: () -> Unit,
+    onConcurrentSupportDetected: (Boolean) -> Unit,
+    onCaptionChange: (String) -> Unit,
+    onCaptionDesignChange: (CaptionDesign) -> Unit,
+    onMediaCaptured: (primaryBytes: ByteArray, reactionBytes: ByteArray?, durationMs: Long) -> Unit,
+    onCaptureError: (String) -> Unit,
+    onDiscard: () -> Unit,
+    onSend: (recipientFriendUids: List<String>, groupId: String?) -> Unit,
+    forcedCaptionEditing: Boolean? = null
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val controller = remember { CameraControllerHolder() }
+    val haptics = rememberKithHaptics()
+    val pipBorderColor = MaterialTheme.colorScheme.primary.toArgb()
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        hasCameraPermission = grants[Manifest.permission.CAMERA] == true
+    }
+
+    var isCapturingDual by remember { mutableStateOf(false) }
+    var isRecording3s by remember { mutableStateOf(false) }
+    var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    var showRecipientSheet by remember { mutableStateOf(false) }
+    var showCaptionStyleSheet by remember { mutableStateOf(false) }
+    var localCaptionEditing by remember { mutableStateOf(false) }
+    val captionEditing = forcedCaptionEditing ?: localCaptionEditing
+    val captionFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(captionEditing) {
+        if (captionEditing) {
+            captionFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
+    LaunchedEffect(draft.capturedBytes) {
+        if (draft.capturedBytes == null) localCaptionEditing = false
+    }
+
+    LaunchedEffect(isRecording3s) {
+        if (isRecording3s) {
+            elapsedMs = 0L
+            while (elapsedMs < KithDomainRules.MAX_VIDEO_DURATION_MS && isRecording3s) {
+                delay(50L)
+                elapsedMs += 50L
+            }
+            if (isRecording3s) {
+                activeRecording?.stop()
+                isRecording3s = false
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (!driveConnected) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenDriveSettings)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Drive isn't connected",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Connect it in Settings to send snaps.",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Text(
+                        text = "Connect",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (draft.capturedBytes == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ModePill(
+                    label = "Dual Photo",
+                    selected = draft.mediaType == SnapMediaType.DUAL_PHOTO,
+                    onClick = { onMediaTypeChange(SnapMediaType.DUAL_PHOTO) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModePill(
+                    label = "3s Video",
+                    selected = draft.mediaType == SnapMediaType.VIDEO_PIP,
+                    onClick = { onMediaTypeChange(SnapMediaType.VIDEO_PIP) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Viewfinder / Captured preview frame
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF0E0C14))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+        ) {
+            val primaryView = remember { createCameraPreview(context) }
+            val pipView = remember { createCameraPreview(context) }
+
+            if (draft.capturedBytes == null) {
+                if (hasCameraPermission) {
+                    CameraXDualSurface(
+                        primaryFront = draft.primaryFront,
+                        mediaType = draft.mediaType,
+                        primaryView = primaryView,
+                        pipView = pipView,
+                        controller = controller,
+                        onConcurrentSupportDetected = onConcurrentSupportDetected,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                                Icons.Rounded.Videocam
+                            } else {
+                                Icons.Rounded.PhotoCamera
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Camera access needed",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                                "Record a 3s clip with a front-camera reaction."
+                            } else {
+                                "Capture the front and rear cameras together."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFB7AFC9),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.CAMERA,
+                                        Manifest.permission.RECORD_AUDIO
+                                    )
+                                )
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Enable Camera")
+                        }
+                    }
+                }
+            } else {
+                val previewBitmap = remember(draft.capturedBytes) {
+                    if (draft.mediaType == SnapMediaType.DUAL_PHOTO) {
+                        BitmapFactory.decodeByteArray(
+                            draft.capturedBytes,
+                            0,
+                            draft.capturedBytes.size
+                        )
+                    } else {
+                        null
+                    }
+                }
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "Captured dual snap",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                                "3s Clip Ready (${"%.1fs".format(draft.capturedDurationMs / 1000f)} + Reaction PiP)"
+                            } else {
+                                "Dual Snap Ready"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Encrypted with per-friend AES-256-GCM before upload",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFB7AFC9)
+                        )
+                    }
+                }
+            }
+
+            val showReactionOverlay = draft.reactionBytes != null &&
+                (draft.capturedBytes == null || draft.mediaType == SnapMediaType.VIDEO_PIP)
+            val showLivePip = draft.capturedBytes == null &&
+                hasCameraPermission &&
+                draft.concurrentDualSupported == true &&
+                draft.mediaType == SnapMediaType.DUAL_PHOTO
+
+            if (showReactionOverlay || showLivePip) {
+                Box(
+                    modifier = Modifier
+                        .align(
+                            if (draft.pipCorner == PipCorner.TOP_LEFT) Alignment.TopStart else Alignment.TopEnd
+                        )
+                        .padding(14.dp)
+                        .fillMaxWidth(0.28f)
+                        .aspectRatio(3f / 4f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF11111A))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onTogglePipCorner),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val reactionBmp = remember(draft.reactionBytes) {
+                        draft.reactionBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    }
+                    when {
+                        reactionBmp != null -> {
+                            Image(
+                                bitmap = reactionBmp.asImageBitmap(),
+                                contentDescription = "Reaction PiP",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        showLivePip -> {
+                            AndroidView(
+                                factory = { pipView },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isCapturingDual) {
+                Surface(
+                    color = Color(0xAA000000),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Capturing front & rear...", color = Color.White)
+                    }
+                }
+            }
+
+            if (isRecording3s) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "Recording %.1fs / 3.0s".format(elapsedMs / 1000f),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            (elapsedMs.toFloat() / KithDomainRules.MAX_VIDEO_DURATION_MS).coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            if (draft.capturedBytes != null) {
+                val captionMediaSize = rememberEncodedImageSize(
+                    if (draft.mediaType == SnapMediaType.DUAL_PHOTO) draft.capturedBytes else null
+                )
+                FittedMediaBox(
+                    mediaSize = captionMediaSize,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    CaptionLayer(
+                        caption = draft.caption,
+                        design = draft.captionDesign,
+                        editing = captionEditing,
+                        editable = true,
+                        onStartEditing = { localCaptionEditing = true },
+                        onDone = {
+                            localCaptionEditing = false
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                        onCaptionChange = onCaptionChange,
+                        onDesignChange = onCaptionDesignChange,
+                        onRequestStyle = {
+                            localCaptionEditing = false
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            showCaptionStyleSheet = true
+                        },
+                        focusRequester = captionFocusRequester,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        // Controls row
+        if (draft.capturedBytes == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onToggleCamera,
+                    enabled = !isCapturingDual && !isRecording3s,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Cameraswitch, contentDescription = "Swap primary lens")
+                }
+
+                Button(
+                    onClick = {
+                        if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                            if (isRecording3s) {
+                                activeRecording?.stop()
+                                isRecording3s = false
+                            } else if (hasCameraPermission && controller.videoCapture != null) {
+                                val videoOutFile = File(context.cacheDir, "clip_${System.currentTimeMillis()}.mp4")
+                                val outputOptions = FileOutputOptions.Builder(videoOutFile).build()
+                                val hasAudio = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+
+                                val pending = controller.videoCapture!!
+                                    .output
+                                    .prepareRecording(context, outputOptions)
+                                    .apply { if (hasAudio) withAudioEnabled() }
+
+                                haptics.capture()
+                                isRecording3s = true
+                                val startedAt = System.currentTimeMillis()
+                                activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                                    if (event is VideoRecordEvent.Finalize) {
+                                        isRecording3s = false
+                                        val recordedMs = (System.currentTimeMillis() - startedAt)
+                                            .coerceAtLeast(400L)
+                                        scope.launch {
+                                            val videoBytes = withContext(Dispatchers.IO) {
+                                                runCatching { videoOutFile.readBytes() }.getOrDefault(ByteArray(0))
+                                                    .also { videoOutFile.delete() }
+                                            }
+                                            if (
+                                                event.error == VideoRecordEvent.Finalize.ERROR_NONE &&
+                                                videoBytes.isNotEmpty()
+                                            ) {
+                                                val reactionBytes = runCatching {
+                                                    captureOppositeReactionPhoto(
+                                                        context = context,
+                                                        lifecycleOwner = lifecycleOwner,
+                                                        controller = controller,
+                                                        primaryFront = draft.primaryFront
+                                                    )
+                                                }.getOrNull()
+                                                onMediaCaptured(videoBytes, reactionBytes, recordedMs)
+                                            } else {
+                                                onCaptureError("Recording failed. Please try the 3s clip again.")
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                onCaptureError("Enable camera access and wait for the viewfinder before recording.")
+                            }
+                        } else {
+                            if (hasCameraPermission && controller.primaryImageCapture != null) {
+                                haptics.capture()
+                                scope.launch {
+                                    isCapturingDual = true
+                                    runCatching {
+                                        captureDualPhotoBytes(
+                                            context = context,
+                                            lifecycleOwner = lifecycleOwner,
+                                            controller = controller,
+                                            primaryFront = draft.primaryFront,
+                                            pipCorner = draft.pipCorner,
+                                            pipBorderColor = pipBorderColor
+                                        )
+                                    }.onSuccess { (composited, reaction) ->
+                                        onMediaCaptured(composited, reaction, 0L)
+                                    }.onFailure {
+                                        onCaptureError("Could not capture both cameras. Please try again.")
+                                    }
+                                    isCapturingDual = false
+                                }
+                            } else {
+                                onCaptureError("Enable camera access and wait for the viewfinder before taking a photo.")
+                            }
+                        }
+                    },
+                    enabled = !isCapturingDual,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .border(
+                            3.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                            Icons.Rounded.Videocam
+                        } else {
+                            Icons.Rounded.PhotoCamera
+                        },
+                        contentDescription = "Capture"
+                    )
+                }
+
+                Spacer(modifier = Modifier.size(48.dp))
+            }
+        } else {
+            val controlsHeight by animateDpAsState(
+                targetValue = if (captionEditing) 0.dp else 48.dp,
+                animationSpec = KithMotion.spatial(),
+                label = "kith-caption-controls-height"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(controlsHeight)
+                    .clipToBounds(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDiscard,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Retake")
+                }
+                Button(
+                    onClick = { showRecipientSheet = true },
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Send To")
+                }
+            }
+            }
+        }
+    }
+
+    if (showRecipientSheet) {
+        val selectedFriends = remember(draft.preselectedFriendUid) {
+            mutableStateListOf<String>().apply {
+                draft.preselectedFriendUid?.let { add(it) }
+            }
+        }
+        var selectedGroupId by remember { mutableStateOf<String?>(null) }
+
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showRecipientSheet = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        max = with(LocalDensity.current) {
+                            LocalWindowInfo.current.containerSize.height.toDp() * 0.92f
+                        }
+                    )
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Share With",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = "Pick individual friends or a group. Only selected people receive a wrapped decryption key.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (groups.isNotEmpty()) {
+                    Text("Friend Groups", style = MaterialTheme.typography.titleMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(groups, key = { it.id }) { group ->
+                            FilterChip(
+                                selected = selectedGroupId == group.id,
+                                onClick = {
+                                    selectedGroupId = if (selectedGroupId == group.id) null else group.id
+                                    if (selectedGroupId != null) selectedFriends.clear()
+                                },
+                                label = { Text(group.name) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Text("Friends", style = MaterialTheme.typography.titleMedium)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(friends, key = { it.uid }) { friend ->
+                        val checked = friend.uid in selectedFriends
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedGroupId = null
+                                    if (checked) selectedFriends.remove(friend.uid) else selectedFriends.add(friend.uid)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = {
+                                            selectedGroupId = null
+                                            if (checked) selectedFriends.remove(friend.uid) else selectedFriends.add(friend.uid)
+                                        }
+                                    )
+                                    Column {
+                                        Text(friend.displayName, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = if (friend.hasPassphraseConfigured) {
+                                                "Encryption key ready"
+                                            } else {
+                                                "Set encryption password in Friends first"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (friend.hasPassphraseConfigured) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            }
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (friend.hasPassphraseConfigured) Icons.Rounded.Lock else Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        showRecipientSheet = false
+                        onSend(selectedFriends.toList(), selectedGroupId)
+                    },
+                    enabled = driveConnected && (selectedGroupId != null || selectedFriends.isNotEmpty()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Encrypt & Send to Drive")
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (showCaptionStyleSheet) {
+        CaptionStyleSheet(
+            caption = draft.caption,
+            design = draft.captionDesign,
+            onDesignChange = onCaptionDesignChange,
+            onDismiss = { showCaptionStyleSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun ModePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val haptics = rememberKithHaptics()
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        modifier = modifier
+            .height(48.dp)
+            .clickable(enabled = enabled) {
+                haptics.selection()
+                onClick()
+            }
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    selected -> MaterialTheme.colorScheme.onPrimary.copy(
+                        alpha = if (enabled) 1f else 0.72f
+                    )
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraXDualSurface(
+    primaryFront: Boolean,
+    mediaType: SnapMediaType,
+    primaryView: PreviewView,
+    pipView: PreviewView,
+    controller: CameraControllerHolder,
+    onConcurrentSupportDetected: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(primaryFront, mediaType, lifecycleOwner) {
+        val future = ProcessCameraProvider.getInstance(context)
+        val executor = ContextCompat.getMainExecutor(context)
+        future.addListener(
+            {
+                runCatching {
+                    val provider = future.get()
+                    val hasFrontBackPair = supportsFrontBackConcurrent(
+                        provider.availableConcurrentCameraInfos.map { pair ->
+                            pair.map { it.lensFacing }
+                        }
+                    )
+
+                    val boundConcurrent = if (hasFrontBackPair && mediaType == SnapMediaType.DUAL_PHOTO) {
+                        runCatching {
+                            bindConcurrentPhotoUseCases(
+                                provider = provider,
+                                lifecycleOwner = lifecycleOwner,
+                                primaryView = primaryView,
+                                pipView = pipView,
+                                primaryFront = primaryFront,
+                                controller = controller
+                            )
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                    onConcurrentSupportDetected(boundConcurrent)
+
+                    if (!boundConcurrent) {
+                        bindSingleCameraUseCases(
+                            provider = provider,
+                            lifecycleOwner = lifecycleOwner,
+                            previewView = primaryView,
+                            front = primaryFront,
+                            controller = controller
+                        )
+                    }
+                }
+            },
+            executor
+        )
+        onDispose {
+            runCatching { future.get().unbindAll() }
+        }
+    }
+
+    AndroidView(
+        factory = { primaryView },
+        modifier = modifier
+    )
+}
+
+private fun bindConcurrentPhotoUseCases(
+    provider: ProcessCameraProvider,
+    lifecycleOwner: LifecycleOwner,
+    primaryView: PreviewView,
+    pipView: PreviewView,
+    primaryFront: Boolean,
+    controller: CameraControllerHolder
+): Boolean {
+    val primarySelector = if (primaryFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+    val pipSelector = if (primaryFront) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+
+    val primaryPreview = Preview.Builder().build().apply {
+        surfaceProvider = primaryView.surfaceProvider
+    }
+    val primaryCapture = ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+        .build()
+
+    val pipPreview = Preview.Builder().build().apply {
+        surfaceProvider = pipView.surfaceProvider
+    }
+    val pipCapture = ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+        .build()
+
+    val primaryConfig = ConcurrentCamera.SingleCameraConfig(
+        primarySelector,
+        UseCaseGroup.Builder()
+            .addUseCase(primaryPreview)
+            .addUseCase(primaryCapture)
+            .build(),
+        lifecycleOwner
+    )
+    val pipConfig = ConcurrentCamera.SingleCameraConfig(
+        pipSelector,
+        UseCaseGroup.Builder()
+            .addUseCase(pipPreview)
+            .addUseCase(pipCapture)
+            .build(),
+        lifecycleOwner
+    )
+
+    provider.unbindAll()
+    provider.bindToLifecycle(listOf(primaryConfig, pipConfig))
+
+    controller.cameraProvider = provider
+    controller.primaryImageCapture = primaryCapture
+    controller.pipImageCapture = pipCapture
+    controller.videoCapture = null
+    controller.primaryPreviewView = primaryView
+    controller.pipPreviewView = pipView
+    controller.isConcurrentBound = true
+    return true
+}
+
+private fun bindSingleCameraUseCases(
+    provider: ProcessCameraProvider,
+    lifecycleOwner: LifecycleOwner,
+    previewView: PreviewView,
+    front: Boolean,
+    controller: CameraControllerHolder
+) {
+    val selector = if (front) {
+        CameraSelector.DEFAULT_FRONT_CAMERA
+    } else {
+        CameraSelector.DEFAULT_BACK_CAMERA
+    }
+    val preview = Preview.Builder().build().apply {
+        surfaceProvider = previewView.surfaceProvider
+    }
+    val imageCapture = ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+        .build()
+    val recorder = Recorder.Builder()
+        .setQualitySelector(QualitySelector.from(Quality.HD))
+        .build()
+    val videoCapture = VideoCapture.withOutput(recorder)
+
+    provider.unbindAll()
+    provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
+
+    controller.cameraProvider = provider
+    controller.primaryImageCapture = imageCapture
+    controller.pipImageCapture = null
+    controller.videoCapture = videoCapture
+    controller.primaryPreviewView = previewView
+    controller.isConcurrentBound = false
+}
+
+private suspend fun captureDualPhotoBytes(
+    context: Context,
+    lifecycleOwner: LifecycleOwner,
+    controller: CameraControllerHolder,
+    primaryFront: Boolean,
+    pipCorner: PipCorner,
+    pipBorderColor: Int
+): Pair<ByteArray, ByteArray> {
+    val primaryRaw: ByteArray
+    val pipRaw: ByteArray
+
+    if (controller.isConcurrentBound &&
+        controller.primaryImageCapture != null &&
+        controller.pipImageCapture != null
+    ) {
+        // Simultaneous single-frame capture across both rear and front sensors.
+        val pair = coroutineScope {
+            val pDeferred = async { takePhotoToBytes(context, controller.primaryImageCapture!!) }
+            val pipDeferred = async { takePhotoToBytes(context, controller.pipImageCapture!!) }
+            pDeferred.await() to pipDeferred.await()
+        }
+        primaryRaw = pair.first
+        pipRaw = pair.second
+    } else {
+        // Sequential hardware fallback when device ISP lacks concurrent front+back streams.
+        primaryRaw = takePhotoToBytes(context, controller.primaryImageCapture!!)
+        val provider = controller.cameraProvider!!
+        val previewView = controller.primaryPreviewView!!
+        withContext(Dispatchers.Main) {
+            bindSingleCameraUseCases(provider, lifecycleOwner, previewView, !primaryFront, controller)
+        }
+        delay(280L)
+        pipRaw = takePhotoToBytes(context, controller.primaryImageCapture!!)
+        withContext(Dispatchers.Main) {
+            bindSingleCameraUseCases(provider, lifecycleOwner, previewView, primaryFront, controller)
+        }
+    }
+
+    return withContext(Dispatchers.Default) {
+        val composited = DualSnapComposer.compositeDualPhoto(
+            primaryJpeg = primaryRaw,
+            pipJpeg = pipRaw,
+            pipCorner = pipCorner,
+            mirrorPrimary = primaryFront,
+            mirrorPip = !primaryFront,
+            pipBorderColor = pipBorderColor
+        )
+        val pipNormalized = DualSnapComposer.bitmapToJpegBytes(
+            DualSnapComposer.normalizeJpeg(pipRaw, mirrorHorizontally = !primaryFront)
+        )
+        composited to pipNormalized
+    }
+}
+
+private suspend fun captureOppositeReactionPhoto(
+    context: Context,
+    lifecycleOwner: LifecycleOwner,
+    controller: CameraControllerHolder,
+    primaryFront: Boolean
+): ByteArray {
+    val provider = controller.cameraProvider ?: error("Missing provider")
+    val previewView = controller.primaryPreviewView ?: error("Missing previewView")
+    withContext(Dispatchers.Main) {
+        bindSingleCameraUseCases(provider, lifecycleOwner, previewView, !primaryFront, controller)
+    }
+    delay(280L)
+    val raw = takePhotoToBytes(context, controller.primaryImageCapture!!)
+    withContext(Dispatchers.Main) {
+        bindSingleCameraUseCases(provider, lifecycleOwner, previewView, primaryFront, controller)
+    }
+    return withContext(Dispatchers.Default) {
+        DualSnapComposer.bitmapToJpegBytes(
+            DualSnapComposer.normalizeJpeg(raw, mirrorHorizontally = !primaryFront)
+        )
+    }
+}
+
+private suspend fun takePhotoToBytes(
+    context: Context,
+    imageCapture: ImageCapture
+): ByteArray = suspendCancellableCoroutine { cont ->
+    val file = File(context.cacheDir, "shot_${System.nanoTime()}.jpg")
+    val options = ImageCapture.OutputFileOptions.Builder(file).build()
+    imageCapture.takePicture(
+        options,
+        ContextCompat.getMainExecutor(context),
+        object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                val bytes = runCatching { file.readBytes() }.getOrElse { ByteArray(0) }
+                file.delete()
+                if (cont.isActive) cont.resume(bytes)
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                file.delete()
+                if (cont.isActive) cont.resumeWithException(exception)
+            }
+        }
+    )
+}

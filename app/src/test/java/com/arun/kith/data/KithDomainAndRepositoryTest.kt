@@ -1,0 +1,236 @@
+package com.arun.kith.data
+
+import com.arun.kith.crypto.InMemoryFriendVault
+import com.arun.kith.crypto.KithEnvelopeCrypto
+import com.arun.kith.data.model.CaptionDesign
+import com.arun.kith.data.model.CaptionFont
+import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.PipCorner
+import com.arun.kith.data.model.SnapDecodeResult
+import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.repository.InMemoryKithRepository
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+
+class KithDomainAndRepositoryTest {
+
+    @Test
+    fun clampVideoDuration_enforcesThreeSecondLimit() {
+        assertThat(KithDomainRules.clampVideoDurationMs(-200L)).isEqualTo(0L)
+        assertThat(KithDomainRules.clampVideoDurationMs(2_450L)).isEqualTo(2_450L)
+        assertThat(KithDomainRules.clampVideoDurationMs(3_000L)).isEqualTo(3_000L)
+        assertThat(KithDomainRules.clampVideoDurationMs(12_000L)).isEqualTo(3_000L)
+    }
+
+    @Test
+    fun captionInput_preservesTypedSpaces_butSendNormalizationTrimsEdges() {
+        assertThat(KithDomainRules.sanitizeCaptionInput("looking ")).isEqualTo("looking ")
+        assertThat(KithDomainRules.sanitizeCaptionInput("looking good "))
+            .isEqualTo("looking good ")
+        assertThat(KithDomainRules.sanitizeCaptionInput("  hello   world  "))
+            .isEqualTo("  hello   world  ")
+        assertThat(KithDomainRules.sanitizeCaption(" looking good ")).isEqualTo("looking good")
+        assertThat(KithDomainRules.sanitizeCaptionInput("x".repeat(140))).hasLength(120)
+    }
+
+    @Test
+    fun addAndRemoveFriend_updatesMemoryBubblesAndHidesRemovedFriend() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        val initialBubbles = repo.friendMemories.value.map { it.title }
+        assertThat(initialBubbles).containsExactly("You & Ria", "You & Sam", "You & Dev")
+
+        // Add Nina by friend code (with whitespace & lowercase to test normalization)
+        val addRes = repo.addFriendByCode("  kith-5520 ")
+        assertThat(addRes.isSuccess).isTrue()
+        assertThat(repo.friendMemories.value.map { it.title }).contains("You & Nina")
+
+        // Remove Sam -> Sam's bubble hides immediately and Sam is removed from groups
+        repo.removeFriend("uid_sam")
+        assertThat(repo.friendMemories.value.map { it.title }).doesNotContain("You & Sam")
+        assertThat(repo.groups.value.first().memberUids).doesNotContain("uid_sam")
+    }
+
+    @Test
+    fun groupSnapsStaySeparateFromOneOnOneFriendBubbles() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        val riaBubbleBefore = repo.friendMemories.value.first { it.id == "friend_uid_ria" }
+        val groupBubbleBefore = repo.groupMemories.value.first { it.id == "group_grp_weekend" }
+        assertThat(riaBubbleBefore.snapCount).isEqualTo(2)
+        assertThat(groupBubbleBefore.snapCount).isEqualTo(1)
+
+        // Send a new 3s clip to Weekend Crew (which includes Ria & Sam)
+        val sendRes = repo.sendSnap(
+            mediaType = SnapMediaType.VIDEO_PIP,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = ByteArray(16) { 2 },
+            caption = "Group sunset",
+            captionDesign = CaptionDesign(),
+            durationMs = 7_500L, // Should clamp to 3000ms
+            pipCorner = PipCorner.TOP_RIGHT,
+            recipientFriendUids = emptyList(),
+            groupId = "grp_weekend"
+        )
+        assertThat(sendRes.isSuccess).isTrue()
+        assertThat(sendRes.getOrThrow().durationMs).isEqualTo(3_000L)
+
+        // Group bubble increases by 1; Ria's 1-on-1 bubble count stays unchanged.
+        val riaBubbleAfter = repo.friendMemories.value.first { it.id == "friend_uid_ria" }
+        val groupBubbleAfter = repo.groupMemories.value.first { it.id == "group_grp_weekend" }
+        assertThat(riaBubbleAfter.snapCount).isEqualTo(2)
+        assertThat(groupBubbleAfter.snapCount).isEqualTo(2)
+    }
+
+    @Test
+    fun sendSnap_requiresPassphraseForFriend() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        // Dev has no encryption password configured in seeded state
+        val res = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "Test",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        )
+        assertThat(res.isFailure).isTrue()
+
+        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val retry = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "Test",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        )
+        assertThat(retry.isSuccess).isTrue()
+    }
+
+    @Test
+    fun byoDrive_requiredBeforeSending_andReconnectsCleanly() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        repo.disconnectGoogleDrive()
+        val blocked = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "No Drive yet",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_ria"),
+            groupId = null
+        )
+        assertThat(blocked.isFailure).isTrue()
+
+        val connected = repo.connectGoogleDrive("token-123")
+        assertThat(connected.isSuccess).isTrue()
+        val sent = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "Saved to My Drive/Kith/",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_ria"),
+            groupId = null
+        )
+        assertThat(sent.isSuccess).isTrue()
+    }
+
+    @Test
+    fun captionDesign_normalizesPositionScaleAndRotation() {
+        val normalized = CaptionDesign(
+            x = -1f,
+            y = 2f,
+            scale = 10f,
+            rotation = -27f
+        ).normalized()
+
+        assertThat(normalized.x).isEqualTo(0.04f)
+        assertThat(normalized.y).isEqualTo(0.96f)
+        assertThat(normalized.scale).isEqualTo(2.2f)
+        assertThat(normalized.rotation).isEqualTo(333f)
+    }
+
+    @Test
+    fun captionDesign_persistsThroughSendAndDecode() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        val sent = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "Placed high",
+            captionDesign = CaptionDesign(
+                font = CaptionFont.SCRIPT,
+                bold = true,
+                underline = true,
+                x = 0.3f,
+                y = 0.2f,
+                scale = 1.3f,
+                rotation = 8f
+            ),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_ria"),
+            groupId = null
+        ).getOrThrow()
+
+        assertThat(sent.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
+        assertThat(sent.captionDesign.bold).isTrue()
+        val decoded = repo.loadSnapMedia(sent) as SnapDecodeResult.Ready
+        assertThat(decoded.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
+        assertThat(decoded.captionDesign.underline).isTrue()
+        assertThat(decoded.captionDesign.x).isEqualTo(0.3f)
+    }
+
+    @Test
+    fun appInviteCode_isSingleUse_andUnlocksSignedOutUser() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        val code = repo.createAppInviteCode().getOrThrow()
+        assertThat(code).startsWith("JOIN-")
+
+        repo.signOut()
+        assertThat(repo.redeemAppInviteCode("JOIN-WRONG").isFailure).isTrue()
+        assertThat(repo.redeemAppInviteCode(code).isSuccess).isTrue()
+        assertThat(repo.redeemAppInviteCode(code).isFailure).isTrue()
+    }
+}

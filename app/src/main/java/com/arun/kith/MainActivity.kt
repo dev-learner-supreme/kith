@@ -1,0 +1,312 @@
+package com.arun.kith
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.arun.kith.data.model.AuthState
+import com.arun.kith.data.repository.InMemoryKithRepository
+import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.ui.KithHapticsProvider
+import com.arun.kith.ui.KithMotion
+import com.arun.kith.ui.KithTab
+import com.arun.kith.ui.KithViewModel
+import com.arun.kith.ui.rememberKithHaptics
+import com.arun.kith.ui.screens.AuthGateScreen
+import com.arun.kith.ui.screens.CameraScreen
+import com.arun.kith.ui.screens.InboxScreen
+import com.arun.kith.ui.screens.MemoriesScreen
+import com.arun.kith.ui.theme.AppearanceMode
+import com.arun.kith.ui.theme.KithTheme
+import com.arun.kith.ui.theme.PaletteStyle
+import com.arun.kith.ui.theme.ThemePreferences
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val app = application as KithApplication
+        val themePrefs = ThemePreferences(applicationContext)
+        val useDebugPreview = BuildConfig.DEBUG &&
+            intent.getBooleanExtra("preview_mode", false)
+        val repo = if (useDebugPreview) {
+            InMemoryKithRepository(isFirebaseConfigured = false, seedSampleData = true)
+        } else {
+            app.repository
+        }
+        setContent {
+            KithRoot(
+                repository = repo,
+                themePreferences = themePrefs
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun KithRoot(
+    repository: KithRepository,
+    themePreferences: ThemePreferences? = null,
+    forcedAppearanceMode: AppearanceMode? = null,
+    forcedPaletteStyle: PaletteStyle? = null,
+    forcedImeVisible: Boolean? = null
+) {
+    val viewModel: KithViewModel = viewModel(
+        factory = KithViewModel.Factory(repository, themePreferences)
+    )
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeFriends by viewModel.activeFriends.collectAsStateWithLifecycle()
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val snaps by viewModel.snaps.collectAsStateWithLifecycle()
+    val friendMemories by viewModel.friendMemories.collectAsStateWithLifecycle()
+    val groupMemories by viewModel.groupMemories.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    KithHapticsProvider(enabled = uiState.hapticsEnabled) {
+        KithTheme(
+            appearanceMode = forcedAppearanceMode ?: uiState.appearanceMode,
+            paletteStyle = forcedPaletteStyle ?: uiState.paletteStyle
+        ) {
+            val haptics = rememberKithHaptics()
+            LaunchedEffect(uiState.statusMessage) {
+                if (uiState.statusMessage == "Snap encrypted and sent" ||
+                    uiState.statusMessage == "3s clip encrypted and sent"
+                ) {
+                    haptics.confirmation()
+                }
+            }
+            when (val auth = authState) {
+        AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired -> {
+            AuthGateScreen(
+                authState = auth,
+                isFirebaseConfigured = viewModel.isFirebaseConfigured,
+                statusMessage = uiState.statusMessage,
+                onGoogleIdToken = viewModel::signInWithGoogleIdToken,
+                onRedeemInviteCode = viewModel::redeemAppInviteCode,
+                onSignOut = viewModel::signOut
+            )
+        }
+        is AuthState.Ready -> {
+            val unreadCount = snaps.count { !it.viewedByMe && it.senderUid != auth.user.uid }
+            val density = LocalDensity.current
+            val navigationInset = with(density) {
+                WindowInsets.navigationBars.getBottom(this).toDp()
+            }
+            val imeInset = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+            val fullBarHeight = 80.dp + navigationInset
+            // On a device the IME inset is already animated by the platform
+            // (WindowInsetsAnimation), so collapsing the bar by the current inset
+            // keeps it locked to the keyboard instead of racing it with a spring.
+            val navigationHeight = if (forcedImeVisible != null) {
+                val target = if (forcedImeVisible) 0.dp else fullBarHeight
+                animateDpAsState(
+                    targetValue = target,
+                    animationSpec = KithMotion.spatial(),
+                    label = "kith-bottom-navigation-height"
+                ).value
+            } else {
+                (fullBarHeight - imeInset).coerceAtLeast(0.dp)
+            }
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(navigationHeight)
+                            .clipToBounds(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = navigationInset)
+                        ) {
+                        val navItemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                        NavigationBar(
+                            modifier = Modifier.height(80.dp),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                        NavigationBarItem(
+                            selected = uiState.activeTab == KithTab.INBOX,
+                            onClick = {
+                                haptics.selection()
+                                viewModel.selectTab(KithTab.INBOX)
+                            },
+                            colors = navItemColors,
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadCount > 0) {
+                                            Badge { Text(unreadCount.toString()) }
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Inbox")
+                                }
+                            },
+                            label = { Text("Inbox") }
+                        )
+                        NavigationBarItem(
+                            selected = uiState.activeTab == KithTab.CAMERA,
+                            onClick = {
+                                haptics.selection()
+                                viewModel.selectTab(KithTab.CAMERA)
+                            },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = "Camera") },
+                            label = { Text("Camera") }
+                        )
+                        NavigationBarItem(
+                            selected = uiState.activeTab == KithTab.MEMORIES,
+                            onClick = {
+                                haptics.selection()
+                                viewModel.selectTab(KithTab.MEMORIES)
+                            },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.AutoAwesomeMotion, contentDescription = "Memories") },
+                            label = { Text("Memories") }
+                        )
+                    }
+                    }
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    Crossfade(
+                        targetState = uiState.activeTab,
+                        animationSpec = KithMotion.effects(),
+                        label = "kith-main-tabs"
+                    ) { activeTab ->
+                        when (activeTab) {
+                        KithTab.INBOX -> InboxScreen(
+                            currentUser = auth.user,
+                            snaps = snaps,
+                            activeSnapId = uiState.activeSnapViewerId,
+                            activeSnapDecode = uiState.activeSnapDecode,
+                            isDecodingSnap = uiState.isDecodingSnap,
+                            onOpenSnap = viewModel::openSnapViewer,
+                            onCloseSnap = { viewModel.openSnapViewer(null) },
+                            onRetryDecrypt = viewModel::retryDecryptActiveSnap,
+                            onSnapBack = viewModel::snapBackTo,
+                            onSetReaction = viewModel::setReactionBadge
+                        )
+                        KithTab.CAMERA -> CameraScreen(
+                            draft = uiState.cameraDraft,
+                            friends = activeFriends,
+                            groups = groups,
+                            driveConnected = auth.user.driveConnected,
+                            onOpenDriveSettings = { viewModel.selectTab(KithTab.MEMORIES) },
+                            onMediaTypeChange = viewModel::setMediaType,
+                            onToggleCamera = viewModel::togglePrimaryCamera,
+                            onTogglePipCorner = viewModel::togglePipCorner,
+                            onConcurrentSupportDetected = viewModel::setConcurrentDualSupport,
+                            onCaptionChange = viewModel::updateCaption,
+                            onCaptionDesignChange = viewModel::setCaptionDesign,
+                            onMediaCaptured = viewModel::onMediaCaptured,
+                            onCaptureError = viewModel::reportError,
+                            onDiscard = viewModel::discardCapture,
+                            onSend = viewModel::sendCapturedSnap
+                        )
+                        KithTab.MEMORIES -> MemoriesScreen(
+                            currentUser = auth.user,
+                            segment = uiState.memoriesSegment,
+                            friendBubbles = friendMemories,
+                            groupBubbles = groupMemories,
+                            activeFriends = activeFriends,
+                            selectedBubbleId = uiState.selectedBubbleId,
+                            generatedInviteCode = uiState.generatedInviteCode,
+                            appearanceMode = uiState.appearanceMode,
+                            paletteStyle = uiState.paletteStyle,
+                            isFirebaseConfigured = viewModel.isFirebaseConfigured,
+                            isCheckingUpdate = uiState.isCheckingUpdate,
+                            updateStatus = uiState.updateStatus,
+                            onSelectSegment = viewModel::selectMemoriesSegment,
+                            onOpenBubble = viewModel::openBubble,
+                            onOpenSnap = { snapId ->
+                                viewModel.selectTab(KithTab.INBOX)
+                                viewModel.openSnapViewer(snapId)
+                            },
+                            onCreateInviteCode = viewModel::createAppInviteCode,
+                            onAddFriend = viewModel::addFriend,
+                            onRemoveFriend = viewModel::removeFriend,
+                            onSetFriendPassphrase = viewModel::setFriendPassphrase,
+                            onCreateGroup = viewModel::createGroup,
+                            onConnectGoogleDrive = viewModel::connectGoogleDrive,
+                            onDisconnectGoogleDrive = viewModel::disconnectGoogleDrive,
+                            onSetAppearanceMode = viewModel::setAppearanceMode,
+                            onSetPaletteStyle = viewModel::setPaletteStyle,
+                            onCheckForUpdate = viewModel::checkForAppUpdate,
+                            onInstallUpdate = { context, manifest ->
+                                viewModel.downloadUpdate(context, manifest)
+                            },
+                            onSignOut = viewModel::signOut,
+                            hapticsEnabled = uiState.hapticsEnabled,
+                            onSetHapticsEnabled = viewModel::setHapticsEnabled
+                        )
+                    }
+                }
+            }
+        }
+    }
+        }
+    }
+    }
+}

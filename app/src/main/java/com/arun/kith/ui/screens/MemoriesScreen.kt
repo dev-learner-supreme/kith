@@ -1,0 +1,1109 @@
+package com.arun.kith.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.arun.kith.BuildConfig
+import com.arun.kith.data.drive.DriveAuthOutcome
+import com.arun.kith.data.drive.GoogleDriveAuthHelper
+import com.arun.kith.data.model.Friend
+import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.KithUser
+import com.arun.kith.data.model.MemoryBubble
+import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.ui.MemoriesSegment
+import com.arun.kith.ui.rememberKithHaptics
+import com.arun.kith.ui.theme.AppearanceMode
+import com.arun.kith.ui.theme.PaletteStyle
+import com.arun.kith.update.ReleaseManifest
+import com.arun.kith.update.UpdateCheckResult
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MemoriesScreen(
+    currentUser: KithUser,
+    segment: MemoriesSegment,
+    friendBubbles: List<MemoryBubble>,
+    groupBubbles: List<MemoryBubble>,
+    activeFriends: List<Friend>,
+    selectedBubbleId: String?,
+    generatedInviteCode: String?,
+    appearanceMode: AppearanceMode,
+    paletteStyle: PaletteStyle,
+    hapticsEnabled: Boolean,
+    isFirebaseConfigured: Boolean,
+    isCheckingUpdate: Boolean,
+    updateStatus: UpdateCheckResult?,
+    onSelectSegment: (MemoriesSegment) -> Unit,
+    onOpenBubble: (String?) -> Unit,
+    onOpenSnap: (String) -> Unit,
+    onCreateInviteCode: () -> Unit,
+    onAddFriend: (String) -> Unit,
+    onRemoveFriend: (String) -> Unit,
+    onSetFriendPassphrase: (String, String) -> Unit,
+    onCreateGroup: (String, List<String>) -> Unit,
+    onConnectGoogleDrive: (String) -> Unit,
+    onDisconnectGoogleDrive: () -> Unit,
+    onSetAppearanceMode: (AppearanceMode) -> Unit,
+    onSetPaletteStyle: (PaletteStyle) -> Unit,
+    onSetHapticsEnabled: (Boolean) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onInstallUpdate: (Context, ReleaseManifest) -> Unit,
+    onSignOut: () -> Unit
+) {
+    var showFriendsSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+
+    val selectedBubble = (friendBubbles + groupBubbles).firstOrNull { it.id == selectedBubbleId }
+
+    if (selectedBubble != null) {
+        MemoryBubbleDetailView(
+            bubble = selectedBubble,
+            onBack = { onOpenBubble(null) },
+            onOpenSnap = onOpenSnap
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Memories", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = "Code: ${currentUser.friendCode}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row {
+                IconButton(
+                    onClick = { showFriendsSheet = true },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = "Manage Friends")
+                }
+                IconButton(
+                    onClick = { showSettingsSheet = true },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Settings and Updates")
+                }
+            }
+        }
+
+        // Segmented toggle: Friends | Groups
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SegmentTab(
+                label = "Friends (${friendBubbles.size})",
+                selected = segment == MemoriesSegment.FRIENDS,
+                onClick = { onSelectSegment(MemoriesSegment.FRIENDS) },
+                modifier = Modifier.weight(1f)
+            )
+            SegmentTab(
+                label = "Groups (${groupBubbles.size})",
+                selected = segment == MemoriesSegment.GROUPS,
+                onClick = { onSelectSegment(MemoriesSegment.GROUPS) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (segment == MemoriesSegment.GROUPS) {
+            OutlinedButton(
+                onClick = { showCreateGroupDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Rounded.GroupAdd, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Create Friend Group")
+            }
+        }
+
+        val bubblesToShow = if (segment == MemoriesSegment.FRIENDS) friendBubbles else groupBubbles
+
+        if (bubblesToShow.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = if (segment == MemoriesSegment.FRIENDS) {
+                            "No friend bubbles yet"
+                        } else {
+                            "No group bubbles yet"
+                        },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (segment == MemoriesSegment.FRIENDS) {
+                            "Add a friend by code to start a shared memory bubble."
+                        } else {
+                            "Create a friend group to keep group memories separate from 1-on-1 bubbles."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(bubblesToShow, key = { it.id }) { bubble ->
+                    MemoryBubbleCard(
+                        bubble = bubble,
+                        onClick = { onOpenBubble(bubble.id) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showFriendsSheet) {
+        ManageFriendsSheet(
+            myFriendCode = currentUser.friendCode,
+            generatedInviteCode = generatedInviteCode,
+            friends = activeFriends,
+            onDismiss = { showFriendsSheet = false },
+            onCreateInviteCode = onCreateInviteCode,
+            onAddFriend = onAddFriend,
+            onRemoveFriend = onRemoveFriend,
+            onSetFriendPassphrase = onSetFriendPassphrase
+        )
+    }
+
+    if (showSettingsSheet) {
+        SettingsAndUpdateSheet(
+            currentUser = currentUser,
+            appearanceMode = appearanceMode,
+            paletteStyle = paletteStyle,
+            hapticsEnabled = hapticsEnabled,
+            isFirebaseConfigured = isFirebaseConfigured,
+            isCheckingUpdate = isCheckingUpdate,
+            updateStatus = updateStatus,
+            onConnectGoogleDrive = onConnectGoogleDrive,
+            onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+            onSetAppearanceMode = onSetAppearanceMode,
+            onSetPaletteStyle = onSetPaletteStyle,
+            onSetHapticsEnabled = onSetHapticsEnabled,
+            onCheckForUpdate = onCheckForUpdate,
+            onInstallUpdate = onInstallUpdate,
+            onSignOut = onSignOut,
+            onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateGroupDialog(
+            friends = activeFriends,
+            onDismiss = { showCreateGroupDialog = false },
+            onCreate = { name, members ->
+                onCreateGroup(name, members)
+                showCreateGroupDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SegmentTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberKithHaptics()
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        modifier = modifier
+            .height(48.dp)
+            .clickable {
+                haptics.selection()
+                onClick()
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemoryBubbleCard(
+    bubble: MemoryBubble,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Overlapping bubble avatars ("You + Friend" or Group initials)
+            Box(modifier = Modifier.height(44.dp)) {
+                val initials = bubble.participantNames.take(3)
+                initials.forEachIndexed { index, name ->
+                    Box(
+                        modifier = Modifier
+                            .offset(x = (index * 26).dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (index == 0) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            )
+                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = name.take(1).uppercase(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = bubble.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = "${bubble.snapCount} ${if (bubble.snapCount == 1) "moment" else "moments"}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            val latestDate = bubble.latestSnapAtEpochMs?.let {
+                KithDomainRules.formatHumanDate(it)
+            } ?: "No snaps yet"
+            Text(
+                text = latestDate,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemoryBubbleDetailView(
+    bubble: MemoryBubble,
+    onBack: () -> Unit,
+    onOpenSnap: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = bubble.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = bubble.participantNames.joinToString(", "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (bubble.snaps.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    text = "No shared memories here yet.",
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(bubble.snaps, key = { it.id }) { snap ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSnap(snap.id) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(snap.senderName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) {
+                                        "3s clip (${"%.1fs".format(snap.durationMs / 1000f)})"
+                                    } else {
+                                        "Dual photo"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = KithDomainRules.formatHumanDate(snap.createdAtEpochMs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (snap.caption.isNotBlank()) {
+                                Text(snap.caption, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManageFriendsSheet(
+    myFriendCode: String,
+    generatedInviteCode: String?,
+    friends: List<Friend>,
+    onDismiss: () -> Unit,
+    onCreateInviteCode: () -> Unit,
+    onAddFriend: (String) -> Unit,
+    onRemoveFriend: (String) -> Unit,
+    onSetFriendPassphrase: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    var codeInput by remember { mutableStateOf("") }
+    var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
+    var passphraseText by remember { mutableStateOf("") }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(
+                    max = with(LocalDensity.current) {
+                        LocalWindowInfo.current.containerSize.height.toDp() * 0.92f
+                    }
+                )
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Friends", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = "Your friend code: $myFriendCode",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Invite Someone to Kith", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Generate a single-use invite code so any friend you choose can unlock the app.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onCreateInviteCode,
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("Generate Invite Code")
+                        }
+                        if (!generatedInviteCode.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", generatedInviteCode))
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(generatedInviteCode)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { codeInput = it },
+                    label = { Text("Friend code") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        onAddFriend(codeInput)
+                        codeInput = ""
+                    },
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add")
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (friends.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("No friends yet", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Add someone using their KITH friend code above.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                items(friends, key = { it.uid }) { friend ->
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(friend.displayName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (friend.hasPassphraseConfigured) {
+                                        "${friend.friendCode} - Key saved locally"
+                                    } else {
+                                        "${friend.friendCode} - Password needed"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = { passphraseTarget = friend },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Key, contentDescription = "Set Encryption Key")
+                                }
+                                IconButton(
+                                    onClick = { onRemoveFriend(friend.uid) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove Friend",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    val target = passphraseTarget
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = {
+                passphraseTarget = null
+                passphraseText = ""
+            },
+            title = { Text("Encryption password for ${target.displayName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Stored only in Android Keystore on this phone. Share this password directly with ${target.displayName} so they can decrypt snaps you send.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = passphraseText,
+                        onValueChange = { passphraseText = it },
+                        singleLine = true,
+                        label = { Text("Shared password") }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetFriendPassphrase(target.uid, passphraseText)
+                        passphraseTarget = null
+                        passphraseText = ""
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    passphraseTarget = null
+                    passphraseText = ""
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsAndUpdateSheet(
+    currentUser: KithUser,
+    appearanceMode: AppearanceMode,
+    paletteStyle: PaletteStyle,
+    hapticsEnabled: Boolean,
+    isFirebaseConfigured: Boolean,
+    isCheckingUpdate: Boolean,
+    updateStatus: UpdateCheckResult?,
+    onConnectGoogleDrive: (String) -> Unit,
+    onDisconnectGoogleDrive: () -> Unit,
+    onSetAppearanceMode: (AppearanceMode) -> Unit,
+    onSetPaletteStyle: (PaletteStyle) -> Unit,
+    onSetHapticsEnabled: (Boolean) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onInstallUpdate: (Context, ReleaseManifest) -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var driveError by remember { mutableStateOf<String?>(null) }
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        when (val outcome = GoogleDriveAuthHelper.handleConsentResult(
+            context,
+            activityResult.resultCode,
+            activityResult.data
+        )) {
+            is DriveAuthOutcome.Authorized -> {
+                driveError = null
+                onConnectGoogleDrive(outcome.accessToken)
+            }
+            is DriveAuthOutcome.NeedsConsent -> Unit
+            is DriveAuthOutcome.Failed -> {
+                driveError = outcome.message
+            }
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        val sheetMaxHeight = with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height.toDp() * 0.92f
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = sheetMaxHeight)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+
+            // Appearance card (Light / Dark / System + Lavender / Dynamic)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AppearanceMode.entries.forEach { mode ->
+                            SegmentTab(
+                                label = mode.label,
+                                selected = appearanceMode == mode,
+                                onClick = { onSetAppearanceMode(mode) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Text("Color Theme", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PaletteStyle.entries.forEach { style ->
+                            SegmentTab(
+                                label = style.label,
+                                selected = paletteStyle == style,
+                                onClick = { onSetPaletteStyle(style) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (paletteStyle == PaletteStyle.DYNAMIC) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                "Uses your phone wallpaper colors (Material You)."
+                            } else {
+                                "Dynamic colors require Android 12+; using Lavender on this device."
+                            }
+                        } else {
+                            "Soft pastel lavender theme."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Haptics", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Subtle feedback for navigation, capture and sending.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = hapticsEnabled,
+                        onCheckedChange = onSetHapticsEnabled
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (currentUser.driveConnected) {
+                            "Google Drive Connected (My Drive/${currentUser.driveFolderName}/)"
+                        } else {
+                            "Connect Your Google Drive"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (currentUser.driveConnected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    Text(
+                        text = "Creates one encrypted Kith/ folder at your Drive root using drive.file scope. Kith cannot see any other files on your Drive.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isFirebaseConfigured) {
+                        Text(
+                            text = "Local preview mode (drop google-services.json into app/ for live Firebase)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (driveError != null) {
+                        Text(
+                            text = driveError.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (currentUser.driveConnected) {
+                        OutlinedButton(
+                            onClick = onDisconnectGoogleDrive,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Disconnect Google Drive")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (!isFirebaseConfigured) {
+                                    onConnectGoogleDrive("local-preview-drive-token")
+                                } else {
+                                    scope.launch {
+                                        when (val outcome = GoogleDriveAuthHelper.requestDriveAccess(context)) {
+                                            is DriveAuthOutcome.Authorized -> {
+                                                driveError = null
+                                                onConnectGoogleDrive(outcome.accessToken)
+                                            }
+                                            is DriveAuthOutcome.NeedsConsent -> {
+                                                driveConsentLauncher.launch(outcome.intentSenderRequest)
+                                            }
+                                            is DriveAuthOutcome.Failed -> {
+                                                driveError = outcome.message
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Connect My Google Drive")
+                        }
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "App Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "Checks GitHub Releases (kith-releases/version.json) and verifies SHA-256 before installing.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onCheckForUpdate,
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(if (isCheckingUpdate) "Checking GitHub..." else "Check for Updates")
+                    }
+                    if (updateStatus is UpdateCheckResult.UpdateAvailable) {
+                        Button(
+                            onClick = { onInstallUpdate(context, updateStatus.manifest) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Download & Verify ${updateStatus.manifest.versionName}")
+                        }
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onSignOut()
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text("Sign Out")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CreateGroupDialog(
+    friends: List<Friend>,
+    onDismiss: () -> Unit,
+    onCreate: (String, List<String>) -> Unit
+) {
+    var groupName by remember { mutableStateOf("") }
+    val selectedIds = remember { mutableStateListOf<String>() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Friend Group") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = KithDomainRules.sanitizeGroupName(it) },
+                    singleLine = true,
+                    label = { Text("Group name") }
+                )
+                Text("Members", style = MaterialTheme.typography.labelMedium)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    friends.forEach { friend ->
+                        val checked = friend.uid in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    if (checked) selectedIds.remove(friend.uid) else selectedIds.add(friend.uid)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    if (checked) selectedIds.remove(friend.uid) else selectedIds.add(friend.uid)
+                                }
+                            )
+                            Text(friend.displayName)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(groupName, selectedIds.toList()) },
+                enabled = groupName.isNotBlank() && selectedIds.isNotEmpty()
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
