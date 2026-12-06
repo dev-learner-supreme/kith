@@ -103,6 +103,10 @@ class KithViewModel(
         .combine(_uiState) { list, _ -> list.filter { it.status == FriendStatus.ACTIVE } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Active, requested and pending friends, for the Manage Friends sheet. */
+    val allFriends: StateFlow<List<Friend>> = friends
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun selectTab(tab: KithTab) {
         _uiState.update { it.copy(activeTab = tab) }
     }
@@ -129,6 +133,12 @@ class KithViewModel(
                 val snap = snaps.value.firstOrNull { it.id == snapId }
                 if (snap != null) {
                     val decoded = repository.loadSnapMedia(snap)
+                    if (decoded is SnapDecodeResult.Error) {
+                        Diagnostics.recordCaughtError(
+                            "snap-decode",
+                            IllegalStateException(decoded.message)
+                        )
+                    }
                     _uiState.update { it.copy(isDecodingSnap = false, activeSnapDecode = decoded) }
                 } else {
                     _uiState.update { it.copy(isDecodingSnap = false) }
@@ -169,11 +179,21 @@ class KithViewModel(
 
     fun redeemAppInviteCode(inviteCode: String) {
         viewModelScope.launch {
-            repository.redeemAppInviteCode(inviteCode).onFailure { err ->
-                _uiState.update {
-                    it.copy(statusMessage = err.message ?: "Invalid invite code")
+            repository.redeemAppInviteCode(inviteCode).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "You're in. Add a friend and set a shared password."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    Diagnostics.recordCaughtError("invite", err)
+                    _uiState.update {
+                        it.copy(statusMessage = err.message ?: "Invalid invite code")
+                    }
                 }
-            }
+            )
         }
     }
 
@@ -315,10 +335,48 @@ class KithViewModel(
         viewModelScope.launch {
             repository.addFriendByCode(friendCode).fold(
                 onSuccess = { friend ->
-                    _uiState.update { it.copy(statusMessage = "Added ${friend.displayName}") }
+                    val message = when (friend.status) {
+                        FriendStatus.REQUESTED ->
+                            "Request sent to ${friend.displayName}. They need to accept."
+                        else -> "Added ${friend.displayName}"
+                    }
+                    _uiState.update { it.copy(statusMessage = message) }
                 },
                 onFailure = { err ->
+                    Diagnostics.recordCaughtError("friend-add", err)
                     _uiState.update { it.copy(statusMessage = err.message ?: "Could not add friend") }
+                }
+            )
+        }
+    }
+
+    fun acceptFriendRequest(friendUid: String) {
+        viewModelScope.launch {
+            repository.acceptFriendRequest(friendUid).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusMessage = "Friend added") }
+                },
+                onFailure = { err ->
+                    Diagnostics.recordCaughtError("friend-accept", err)
+                    _uiState.update {
+                        it.copy(statusMessage = err.message ?: "Could not accept request")
+                    }
+                }
+            )
+        }
+    }
+
+    fun declineFriendRequest(friendUid: String) {
+        viewModelScope.launch {
+            repository.declineFriendRequest(friendUid).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusMessage = "Request declined") }
+                },
+                onFailure = { err ->
+                    Diagnostics.recordCaughtError("friend-decline", err)
+                    _uiState.update {
+                        it.copy(statusMessage = err.message ?: "Could not decline request")
+                    }
                 }
             )
         }
@@ -407,8 +465,16 @@ class KithViewModel(
     fun signInWithGoogleIdToken(idToken: String) {
         viewModelScope.launch {
             repository.signInWithGoogleIdToken(idToken).onFailure { err ->
+                Diagnostics.recordCaughtError("signin", err)
                 _uiState.update { it.copy(statusMessage = err.message ?: "Sign-in failed") }
             }
+        }
+    }
+
+    fun retrySignIn() {
+        viewModelScope.launch {
+            runCatching { repository.retryBootstrap() }
+                .onFailure { Diagnostics.recordCaughtError("auth-retry", it) }
         }
     }
 

@@ -69,6 +69,8 @@ import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -188,7 +190,8 @@ fun CameraScreen(
     onCaptureError: (String) -> Unit,
     onDiscard: () -> Unit,
     onSend: (recipientFriendUids: List<String>, groupId: String?) -> Unit,
-    forcedCaptionEditing: Boolean? = null
+    forcedCaptionEditing: Boolean? = null,
+    onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -216,6 +219,8 @@ fun CameraScreen(
     var showRecipientSheet by remember { mutableStateOf(false) }
     var showCaptionStyleSheet by remember { mutableStateOf(false) }
     var localCaptionEditing by remember { mutableStateOf(false) }
+    var passwordTarget by remember { mutableStateOf<Friend?>(null) }
+    var passwordText by remember { mutableStateOf("") }
     val captionEditing = forcedCaptionEditing ?: localCaptionEditing
     val captionFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -747,6 +752,62 @@ fun CameraScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                passwordTarget?.let { target ->
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Shared password for ${target.displayName}",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                "Both of you must type the same password. It stays on this phone and protects the snaps you send each other.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = passwordText,
+                                onValueChange = { passwordText = it },
+                                singleLine = true,
+                                label = { Text("Shared password") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (passwordText.isNotBlank()) {
+                                            onSetFriendPassphrase(target.uid, passwordText)
+                                            passwordTarget = null
+                                            passwordText = ""
+                                        }
+                                    },
+                                    enabled = passwordText.isNotBlank(),
+                                    modifier = Modifier.height(44.dp)
+                                ) {
+                                    Text("Save")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        passwordTarget = null
+                                        passwordText = ""
+                                    }
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (groups.isNotEmpty()) {
                     Text("Friend Groups", style = MaterialTheme.typography.titleMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -783,8 +844,17 @@ fun CameraScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    selectedGroupId = null
-                                    if (checked) selectedFriends.remove(friend.uid) else selectedFriends.add(friend.uid)
+                                    if (!friend.hasPassphraseConfigured) {
+                                        passwordTarget = friend
+                                        passwordText = ""
+                                    } else {
+                                        selectedGroupId = null
+                                        if (checked) {
+                                            selectedFriends.remove(friend.uid)
+                                        } else {
+                                            selectedFriends.add(friend.uid)
+                                        }
+                                    }
                                 }
                         ) {
                             Row(
@@ -797,9 +867,14 @@ fun CameraScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
                                         checked = checked,
+                                        enabled = friend.hasPassphraseConfigured,
                                         onCheckedChange = {
                                             selectedGroupId = null
-                                            if (checked) selectedFriends.remove(friend.uid) else selectedFriends.add(friend.uid)
+                                            if (checked) {
+                                                selectedFriends.remove(friend.uid)
+                                            } else {
+                                                selectedFriends.add(friend.uid)
+                                            }
                                         }
                                     )
                                     Column {
@@ -808,7 +883,7 @@ fun CameraScreen(
                                             text = if (friend.hasPassphraseConfigured) {
                                                 "Encryption key ready"
                                             } else {
-                                                "Set encryption password in Friends first"
+                                                "Set a shared password first"
                                             },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (friend.hasPassphraseConfigured) {

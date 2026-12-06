@@ -12,6 +12,10 @@ object CrashReportFactory {
     const val MAX_BREADCRUMBS = 40
 
     private val ALLOWED_KINDS = setOf("crash", "error")
+    private val EMAIL_PATTERN = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+
+    /** Keeps reports useful without shipping a tester's email address to Firestore. */
+    internal fun redact(value: String): String = EMAIL_PATTERN.replace(value, "[email]")
 
     fun build(
         kind: String,
@@ -36,8 +40,8 @@ object CrashReportFactory {
             "schemaVersion" to 1,
             "kind" to kind,
             "exceptionType" to (throwable?.javaClass?.name ?: ""),
-            "message" to (throwable?.message ?: "").take(MAX_MESSAGE_CHARS),
-            "stackTrace" to (throwable?.stackTraceToString() ?: "").take(MAX_STACK_CHARS),
+            "message" to redact(throwable?.message ?: "").take(MAX_MESSAGE_CHARS),
+            "stackTrace" to redact(throwable?.stackTraceToString() ?: "").take(MAX_STACK_CHARS),
             "thread" to threadName.take(120),
             "appVersion" to appVersion,
             "versionCode" to versionCode,
@@ -48,8 +52,10 @@ object CrashReportFactory {
             "uid" to uid,
             "installId" to installId,
             "sessionId" to sessionId,
-            "breadcrumbs" to breadcrumbs.takeLast(MAX_BREADCRUMBS),
+            "breadcrumbs" to breadcrumbs.map(::redact).takeLast(MAX_BREADCRUMBS),
             "createdAtEpochMs" to nowEpochMs
-        ) + extra
+        ) + extra.mapValues { (_, value) ->
+            if (value is String) redact(value) else value
+        }
     }
 }

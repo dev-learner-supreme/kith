@@ -64,6 +64,13 @@ Kith avoids a server-side inbox on purpose. The entire backend fits on the Fireb
 Nobody, including the Firebase project owner, can read the media without the friendship passphrase.
 Every user brings their own Drive, so there is no shared storage bill and no central honeypot.
 
+Two deliberate tradeoffs are documented here rather than hidden:
+
+- The encrypted blob is made link-readable in Drive so a recipient using the narrow `drive.file` scope
+  can download it. Google can see the ciphertext and file metadata, never the plaintext.
+- Decrypted bundles are cached for fast re-opening, but encrypted with an AES-256 key held in the
+  Android Keystore, limited to seven days, and cleared on sign out.
+
 ## Project layout
 
 ```
@@ -110,10 +117,14 @@ sequences and contact sheets so motion and layout can be reviewed without a phon
 - Keys and passphrases stay in the Android Keystore.
 - Firestore rules are deny-by-default and checked in version control.
 - Crash and error reports land in a write-only `diagnostics` collection: app
-  version, device model, stack trace and the last few in-app breadcrumbs. No
-  captions, media or encryption material are ever included, and the app itself
-  cannot read the collection back. Reports are queued on disk first, so a crash
-  that kills the process is uploaded on the next launch.
+  version, device model, stack trace and the last few in-app breadcrumbs. Email
+  addresses are redacted before upload, no captions, media or encryption material
+  are ever included, and the app itself cannot read the collection back. Reports
+  are queued on disk first, so a crash that kills the process is uploaded on the
+  next launch.
+- In-app updates trust the Android package signature. The SHA-256 in
+  `version.json` catches corrupt downloads, but the signing certificate is the
+  real authenticity check.
 - `google-services.json`, keystores and `local.properties` are gitignored on purpose. Do not commit
   them, even to a private repo.
 

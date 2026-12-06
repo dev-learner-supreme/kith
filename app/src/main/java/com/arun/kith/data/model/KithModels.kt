@@ -6,7 +6,15 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 enum class FriendStatus {
+    /** Both people accepted; snaps can be sent and read. */
     ACTIVE,
+
+    /** This user asked the other person; waiting for them to accept. */
+    REQUESTED,
+
+    /** The other person asked this user; accept or decline it. */
+    PENDING,
+
     REMOVED
 }
 
@@ -110,6 +118,8 @@ sealed interface AuthState {
     data object Loading : AuthState
     data object SignedOut : AuthState
     data class InviteRequired(val email: String) : AuthState
+    /** Signed in, but the session could not be restored because the network is down. */
+    data class Offline(val email: String) : AuthState
     data class Ready(val user: KithUser) : AuthState
 }
 

@@ -82,6 +82,7 @@ import com.arun.kith.BuildConfig
 import com.arun.kith.data.drive.DriveAuthOutcome
 import com.arun.kith.data.drive.GoogleDriveAuthHelper
 import com.arun.kith.data.model.Friend
+import com.arun.kith.data.model.FriendStatus
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.MemoryBubble
@@ -101,7 +102,7 @@ fun MemoriesScreen(
     segment: MemoriesSegment,
     friendBubbles: List<MemoryBubble>,
     groupBubbles: List<MemoryBubble>,
-    activeFriends: List<Friend>,
+    friends: List<Friend>,
     selectedBubbleId: String?,
     generatedInviteCode: String?,
     appearanceMode: AppearanceMode,
@@ -115,6 +116,8 @@ fun MemoriesScreen(
     onOpenSnap: (String) -> Unit,
     onCreateInviteCode: () -> Unit,
     onAddFriend: (String) -> Unit,
+    onAcceptFriendRequest: (String) -> Unit,
+    onDeclineFriendRequest: (String) -> Unit,
     onRemoveFriend: (String) -> Unit,
     onSetFriendPassphrase: (String, String) -> Unit,
     onCreateGroup: (String, List<String>) -> Unit,
@@ -262,14 +265,18 @@ fun MemoriesScreen(
         }
     }
 
+    val activeFriends = friends.filter { it.status == FriendStatus.ACTIVE }
+
     if (showFriendsSheet) {
         ManageFriendsSheet(
             myFriendCode = currentUser.friendCode,
             generatedInviteCode = generatedInviteCode,
-            friends = activeFriends,
+            friends = friends,
             onDismiss = { showFriendsSheet = false },
             onCreateInviteCode = onCreateInviteCode,
             onAddFriend = onAddFriend,
+            onAcceptFriendRequest = onAcceptFriendRequest,
+            onDeclineFriendRequest = onDeclineFriendRequest,
             onRemoveFriend = onRemoveFriend,
             onSetFriendPassphrase = onSetFriendPassphrase
         )
@@ -522,10 +529,16 @@ private fun ManageFriendsSheet(
     onDismiss: () -> Unit,
     onCreateInviteCode: () -> Unit,
     onAddFriend: (String) -> Unit,
+    onAcceptFriendRequest: (String) -> Unit,
+    onDeclineFriendRequest: (String) -> Unit,
     onRemoveFriend: (String) -> Unit,
     onSetFriendPassphrase: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val incomingRequests = friends.filter { it.status == FriendStatus.PENDING }
+    val connectedFriends = friends.filter {
+        it.status == FriendStatus.ACTIVE || it.status == FriendStatus.REQUESTED
+    }
     var codeInput by remember { mutableStateOf("") }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
     var passphraseText by remember { mutableStateOf("") }
@@ -630,7 +643,49 @@ private fun ManageFriendsSheet(
                 contentPadding = PaddingValues(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (friends.isEmpty()) {
+                if (incomingRequests.isNotEmpty()) {
+                    item {
+                        Text("Requests", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(incomingRequests, key = { "request-${it.uid}" }) { friend ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(friend.displayName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${friend.friendCode} wants to connect",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onAcceptFriendRequest(friend.uid) },
+                                        modifier = Modifier.height(44.dp)
+                                    ) {
+                                        Text("Accept")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onDeclineFriendRequest(friend.uid) },
+                                        modifier = Modifier.height(44.dp)
+                                    ) {
+                                        Text("Decline")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (connectedFriends.isEmpty() && incomingRequests.isEmpty()) {
                     item {
                         Card(
                             shape = RoundedCornerShape(12.dp),
@@ -654,7 +709,7 @@ private fun ManageFriendsSheet(
                         }
                     }
                 }
-                items(friends, key = { it.uid }) { friend ->
+                items(connectedFriends, key = { it.uid }) { friend ->
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -670,10 +725,13 @@ private fun ManageFriendsSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(friend.displayName, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = if (friend.hasPassphraseConfigured) {
-                                        "${friend.friendCode} - Key saved locally"
-                                    } else {
-                                        "${friend.friendCode} - Password needed"
+                                    text = when {
+                                        friend.status == FriendStatus.REQUESTED ->
+                                            "${friend.friendCode} - Waiting for them to accept"
+                                        friend.hasPassphraseConfigured ->
+                                            "${friend.friendCode} - Key saved locally"
+                                        else ->
+                                            "${friend.friendCode} - Password needed"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

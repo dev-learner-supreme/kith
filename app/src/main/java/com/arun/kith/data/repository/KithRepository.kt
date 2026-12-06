@@ -12,6 +12,9 @@ import com.arun.kith.crypto.KithEnvelopeCrypto
 import com.arun.kith.crypto.SnapBundleCodec
 import com.arun.kith.crypto.SnapManifest
 import com.arun.kith.data.drive.DriveAuthOutcome
+import com.arun.kith.data.cache.AndroidKeystoreSnapCache
+import com.arun.kith.data.cache.InMemorySnapCache
+import com.arun.kith.data.cache.SnapCache
 import com.arun.kith.data.drive.DriveConnectionPrefs
 import com.arun.kith.data.drive.GoogleDriveAuthHelper
 import com.arun.kith.data.drive.GoogleDriveStorageClient
@@ -30,6 +33,7 @@ import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
@@ -41,11 +45,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 
@@ -59,12 +63,15 @@ interface KithRepository {
     val isFirebaseConfigured: Boolean
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<Unit>
+    suspend fun retryBootstrap()
     suspend fun signOut()
     suspend fun createAppInviteCode(): Result<String>
     suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit>
     suspend fun connectGoogleDrive(accessToken: String): Result<String>
     suspend fun disconnectGoogleDrive(): Result<Unit>
     suspend fun addFriendByCode(friendCode: String): Result<Friend>
+    suspend fun acceptFriendRequest(friendUid: String): Result<Unit>
+    suspend fun declineFriendRequest(friendUid: String): Result<Unit>
     suspend fun removeFriend(friendUid: String): Result<Unit>
     suspend fun setFriendPassphrase(friendUid: String, passphrase: String): Result<Unit>
     suspend fun createGroup(name: String, memberUids: List<String>): Result<FriendGroup>
@@ -97,7 +104,9 @@ class InMemoryKithRepository(
     private val vault: FriendPassphraseVault = InMemoryFriendVault(),
     private val crypto: KithEnvelopeCrypto = KithEnvelopeCrypto(defaultIterations = 10_000),
     override val isFirebaseConfigured: Boolean = false,
-    seedSampleData: Boolean = true
+    seedSampleData: Boolean = true,
+    private val snapCache: SnapCache = InMemorySnapCache(),
+    private val autoAcceptFriendRequests: Boolean = true
 ) : KithRepository {
 
     private var currentUser = KithUser(
@@ -127,6 +136,7 @@ class InMemoryKithRepository(
     override val groupMemories: StateFlow<List<MemoryBubble>> = _groupMemories.asStateFlow()
 
     private val issuedInvites = mutableSetOf("JOIN-DEMO")
+    private val inviteMutex = Mutex()
     private val localMediaBySnapId = LinkedHashMap<String, Pair<ByteArray, ByteArray?>>()
 
     private val directoryByCode = mapOf(
@@ -256,19 +266,28 @@ class InMemoryKithRepository(
         return Result.success(Unit)
     }
 
+    override suspend fun retryBootstrap() {
+        _authState.value = AuthState.Ready(currentUser)
+    }
+
     override suspend fun signOut() {
+        snapCache.clear()
         _authState.value = AuthState.SignedOut
     }
 
     override suspend fun createAppInviteCode(): Result<String> {
-        val code = generateInviteCode()
-        issuedInvites.add(code)
+        val code = inviteMutex.withLock {
+            CodeAllocator.allocate(prefix = "JOIN-") { candidate ->
+                candidate in issuedInvites
+            }.also { issuedInvites.add(it) }
+        }
         return Result.success(code)
     }
 
     override suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit> {
         val normalized = KithDomainRules.normalizeFriendCode(inviteCode)
-        if (!issuedInvites.remove(normalized)) {
+        val claimed = inviteMutex.withLock { issuedInvites.remove(normalized) }
+        if (!claimed) {
             return Result.failure(IllegalArgumentException("Invalid or already used invite code"))
         }
         _authState.value = AuthState.Ready(currentUser)
@@ -319,10 +338,50 @@ class InMemoryKithRepository(
         val match = directoryByCode[normalized]
             ?: return Result.failure(IllegalArgumentException("No allowlisted friend found for $normalized"))
 
-        val added = match.copy(hasPassphraseConfigured = vault.hasPassphrase(match.uid))
+        val requestedStatus = if (autoAcceptFriendRequests) {
+            FriendStatus.ACTIVE
+        } else {
+            FriendStatus.REQUESTED
+        }
+        val added = match.copy(
+            status = requestedStatus,
+            hasPassphraseConfigured = vault.hasPassphrase(match.uid)
+        )
         _friends.update { it + added }
         recomputeMemories()
         return Result.success(added)
+    }
+
+    override suspend fun acceptFriendRequest(friendUid: String): Result<Unit> {
+        _friends.update { list ->
+            list.map { friend ->
+                if (friend.uid == friendUid) {
+                    val next = when (friend.status) {
+                        FriendStatus.PENDING, FriendStatus.REQUESTED -> FriendStatus.ACTIVE
+                        else -> friend.status
+                    }
+                    friend.copy(status = next)
+                } else {
+                    friend
+                }
+            }
+        }
+        recomputeMemories()
+        return Result.success(Unit)
+    }
+
+    override suspend fun declineFriendRequest(friendUid: String): Result<Unit> {
+        _friends.update { list ->
+            list.map { friend ->
+                if (friend.uid == friendUid) {
+                    friend.copy(status = FriendStatus.REMOVED)
+                } else {
+                    friend
+                }
+            }
+        }
+        recomputeMemories()
+        return Result.success(Unit)
     }
 
     override suspend fun removeFriend(friendUid: String): Result<Unit> {
@@ -391,14 +450,20 @@ class InMemoryKithRepository(
         if (!currentUser.driveConnected) {
             return Result.failure(IllegalStateException("Connect your Google Drive in Memories -> Settings first"))
         }
-        val activeIds = _friends.value.filter { it.status == FriendStatus.ACTIVE }.map { it.uid }.toSet()
-        val group = groupId?.let { id -> _groups.value.firstOrNull { it.id == id } }
-        val resolvedRecipients = (group?.memberUids?.filter { it != currentUser.uid } ?: recipientFriendUids)
-            .filter { it in activeIds }
+        val selectedGroup = groupId?.let { id -> _groups.value.firstOrNull { it.id == id } }
+        val resolvedRecipients = (selectedGroup?.memberUids?.filter { it != currentUser.uid } ?: recipientFriendUids)
             .distinct()
 
         if (resolvedRecipients.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one active friend or group"))
+        }
+        val activeUids = _friends.value
+            .filter { it.status == FriendStatus.ACTIVE }
+            .map { it.uid }
+        if (resolvedRecipients.any { it !in activeUids }) {
+            return Result.failure(
+                IllegalStateException("Only accepted friends can receive snaps")
+            )
         }
 
         val secrets = LinkedHashMap<String, KithEnvelopeCrypto.FriendPassphrase>()
@@ -439,8 +504,8 @@ class InMemoryKithRepository(
             senderUid = currentUser.uid,
             senderName = currentUser.displayName,
             recipientUids = resolvedRecipients,
-            groupId = group?.id,
-            groupName = group?.name,
+            groupId = selectedGroup?.id,
+            groupName = selectedGroup?.name,
             mediaType = mediaType,
             caption = cleanCaption,
             captionDesign = captionDesign.normalized(),
@@ -531,7 +596,8 @@ class FirebaseKithRepository(
     private val driveClient: GoogleDriveStorageClient = GoogleDriveStorageClient(),
     private val crypto: KithEnvelopeCrypto = KithEnvelopeCrypto(),
     private val vault: FriendPassphraseVault = AndroidKeystoreFriendVault(context),
-    private val drivePrefs: DriveConnectionPrefs = DriveConnectionPrefs(context)
+    private val drivePrefs: DriveConnectionPrefs = DriveConnectionPrefs(context),
+    private val snapCache: SnapCache = AndroidKeystoreSnapCache(context)
 ) : KithRepository {
 
     private val appContext = context.applicationContext
@@ -568,10 +634,7 @@ class FirebaseKithRepository(
 
     init {
         if (isFirebaseConfigured && auth.currentUser != null) {
-            scope.launch {
-                runCatching { bootstrapSignedInUser() }
-                    .onFailure { _authState.value = AuthState.SignedOut }
-            }
+            scope.launch { bootstrapSignedInUser() }
         }
     }
 
@@ -593,6 +656,19 @@ class FirebaseKithRepository(
             return
         }
         val email = firebaseUser.email.orEmpty().lowercase()
+        try {
+            bootstrapUser(firebaseUser, email)
+        } catch (err: Throwable) {
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            _authState.value = if (AuthFailure.isTransient(err)) {
+                AuthState.Offline(email)
+            } else {
+                AuthState.SignedOut
+            }
+        }
+    }
+
+    private suspend fun bootstrapUser(firebaseUser: FirebaseUser, email: String) {
         val allowDoc = firestore.collection("allowlist").document(email).get().await()
         if (!allowDoc.exists()) {
             detachListeners()
@@ -601,8 +677,10 @@ class FirebaseKithRepository(
         }
 
         val userDoc = firestore.collection("users").document(firebaseUser.uid).get().await()
-        val friendCode = userDoc.getString("friendCode")
-            ?: "KITH-${firebaseUser.uid.take(4).uppercase()}"
+        val friendCode = userDoc.getString("friendCode")?.takeIf { it.isNotBlank() }
+            ?: CodeAllocator.allocate(prefix = "KITH-") { candidate ->
+                firestore.collection("friendCodes").document(candidate).get().await().exists()
+            }
         val remoteDriveConnected = userDoc.getBoolean("driveConnected") == true
         val localDriveConnected = drivePrefs.isDriveConnected(firebaseUser.uid)
         val isDriveLinked = localDriveConnected || remoteDriveConnected || !cachedDriveToken.isNullOrBlank()
@@ -647,8 +725,19 @@ class FirebaseKithRepository(
         // lazily by resolveFreshDriveToken() when the user actually sends a snap.
     }
 
+    override suspend fun retryBootstrap() {
+        if (!isFirebaseConfigured) return
+        if (auth.currentUser == null) {
+            _authState.value = AuthState.SignedOut
+            return
+        }
+        _authState.value = AuthState.Loading
+        bootstrapSignedInUser()
+    }
+
     override suspend fun signOut() {
         detachListeners()
+        snapCache.clear()
         cachedDriveToken = null
         if (isFirebaseConfigured) {
             auth.signOut()
@@ -664,7 +753,9 @@ class FirebaseKithRepository(
     override suspend fun createAppInviteCode(): Result<String> = runCatching {
         check(isFirebaseConfigured) { "Firebase is not configured yet" }
         val user = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
-        val code = generateInviteCode()
+        val code = CodeAllocator.allocate(prefix = "JOIN-") { candidate ->
+            firestore.collection("invites").document(candidate).get().await().exists()
+        }
         firestore.collection("invites").document(code).set(
             mapOf(
                 "createdByUid" to user.uid,
@@ -683,31 +774,32 @@ class FirebaseKithRepository(
         val code = KithDomainRules.normalizeFriendCode(inviteCode)
         require(code.isNotBlank()) { "Enter a valid invite code" }
 
-        val inviteRef = firestore.collection("invites").document(code)
-        val inviteSnap = inviteRef.get().await()
-        check(inviteSnap.exists()) { "Invite code not found" }
-        check(inviteSnap.getBoolean("used") == false) { "Invite code has already been used" }
-
-        val inviterUid = inviteSnap.getString("createdByUid").orEmpty()
         val now = System.currentTimeMillis()
-        val batch = firestore.batch()
-        batch.update(
-            inviteRef,
-            mapOf(
-                "used" to true,
-                "usedByUid" to firebaseUser.uid,
-                "usedAtEpochMs" to now
+        val inviterUid = firestore.runTransaction { transaction ->
+            val inviteRef = firestore.collection("invites").document(code)
+            val inviteSnap = transaction.get(inviteRef)
+            check(inviteSnap.exists()) { "Invite code not found" }
+            check(inviteSnap.getBoolean("used") == false) { "Invite code has already been used" }
+            val inviter = inviteSnap.getString("createdByUid").orEmpty()
+
+            transaction.update(
+                inviteRef,
+                mapOf(
+                    "used" to true,
+                    "usedByUid" to firebaseUser.uid,
+                    "usedAtEpochMs" to now
+                )
             )
-        )
-        batch.set(
-            firestore.collection("allowlist").document(email),
-            mapOf(
-                "inviteCode" to code,
-                "invitedByUid" to inviterUid,
-                "joinedAtEpochMs" to now
+            transaction.set(
+                firestore.collection("allowlist").document(email),
+                mapOf(
+                    "inviteCode" to code,
+                    "invitedByUid" to inviter,
+                    "joinedAtEpochMs" to now
+                )
             )
-        )
-        batch.commit().await()
+            inviter
+        }.await()
 
         bootstrapSignedInUser()
 
@@ -770,40 +862,109 @@ class FirebaseKithRepository(
         val targetEmail = codeDoc.getString("email") ?: ""
 
         val now = System.currentTimeMillis()
-        val batch = firestore.batch()
-        batch.set(
-            firestore.collection("users").document(current.uid)
-                .collection("friends").document(targetUid),
-            mapOf(
-                "uid" to targetUid,
-                "displayName" to targetName,
-                "email" to targetEmail,
-                "friendCode" to normalized,
-                "status" to FriendStatus.ACTIVE.name,
-                "updatedAtEpochMs" to now
-            )
+        val myRef = firestore.collection("users").document(current.uid)
+            .collection("friends").document(targetUid)
+        val theirRef = firestore.collection("users").document(targetUid)
+            .collection("friends").document(current.uid)
+        val mine = mapOf(
+            "uid" to targetUid,
+            "displayName" to targetName,
+            "email" to targetEmail,
+            "friendCode" to normalized
         )
-        batch.set(
-            firestore.collection("users").document(targetUid)
-                .collection("friends").document(current.uid),
-            mapOf(
-                "uid" to current.uid,
-                "displayName" to current.displayName,
-                "email" to current.email,
-                "friendCode" to current.friendCode,
-                "status" to FriendStatus.ACTIVE.name,
-                "updatedAtEpochMs" to now
-            )
+        val theirs = mapOf(
+            "uid" to current.uid,
+            "displayName" to current.displayName,
+            "email" to current.email,
+            "friendCode" to current.friendCode
         )
-        batch.commit().await()
+
+        val resultingStatus = firestore.runTransaction { transaction ->
+            val existingTheir = transaction.get(theirRef)
+            val theirStatus = runCatching {
+                FriendStatus.valueOf(
+                    existingTheir.getString("status") ?: FriendStatus.REMOVED.name
+                )
+            }.getOrDefault(FriendStatus.REMOVED)
+
+            when (theirStatus) {
+                FriendStatus.ACTIVE -> {
+                    transaction.set(
+                        myRef,
+                        mine + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
+                    )
+                    FriendStatus.ACTIVE
+                }
+
+                FriendStatus.PENDING, FriendStatus.REQUESTED -> {
+                    // The other person already asked; entering their code is consent.
+                    transaction.set(
+                        myRef,
+                        mine + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
+                    )
+                    transaction.set(
+                        theirRef,
+                        theirs + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
+                    )
+                    FriendStatus.ACTIVE
+                }
+
+                FriendStatus.REMOVED -> {
+                    transaction.set(
+                        myRef,
+                        mine + mapOf(
+                            "status" to FriendStatus.REQUESTED.name,
+                            "updatedAtEpochMs" to now
+                        )
+                    )
+                    transaction.set(
+                        theirRef,
+                        theirs + mapOf(
+                            "status" to FriendStatus.PENDING.name,
+                            "updatedAtEpochMs" to now
+                        )
+                    )
+                    FriendStatus.REQUESTED
+                }
+            }
+        }.await()
 
         Friend(
             uid = targetUid,
             displayName = targetName,
             email = targetEmail,
             friendCode = normalized,
+            status = resultingStatus,
             hasPassphraseConfigured = vault.hasPassphrase(targetUid)
         )
+    }
+
+    override suspend fun acceptFriendRequest(friendUid: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val current = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val now = System.currentTimeMillis()
+        val myRef = firestore.collection("users").document(current.uid)
+            .collection("friends").document(friendUid)
+        val theirRef = firestore.collection("users").document(friendUid)
+            .collection("friends").document(current.uid)
+        val batch = firestore.batch()
+        batch.update(myRef, mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now))
+        batch.update(theirRef, mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now))
+        batch.commit().await()
+    }
+
+    override suspend fun declineFriendRequest(friendUid: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured yet" }
+        val current = (_authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
+        val now = System.currentTimeMillis()
+        val myRef = firestore.collection("users").document(current.uid)
+            .collection("friends").document(friendUid)
+        val theirRef = firestore.collection("users").document(friendUid)
+            .collection("friends").document(current.uid)
+        val batch = firestore.batch()
+        batch.update(myRef, mapOf("status" to FriendStatus.REMOVED.name, "updatedAtEpochMs" to now))
+        batch.update(theirRef, mapOf("status" to FriendStatus.REMOVED.name, "updatedAtEpochMs" to now))
+        batch.commit().await()
     }
 
     override suspend fun removeFriend(friendUid: String): Result<Unit> = runCatching {
@@ -866,6 +1027,13 @@ class FirebaseKithRepository(
         val resolvedRecipients = (resolvedGroup?.memberUids?.filter { it != user.uid } ?: recipientFriendUids)
             .distinct()
         require(resolvedRecipients.isNotEmpty()) { "Pick at least one recipient" }
+        val acceptedUids = _friends.value
+            .filter { it.status == FriendStatus.ACTIVE }
+            .map { it.uid }
+            .toSet()
+        require(resolvedRecipients.all { it in acceptedUids }) {
+            "Only accepted friends can receive snaps"
+        }
 
         val secrets = resolvedRecipients.associateWith { uid ->
             vault.getPassphrase(uid) ?: error("Missing encryption passphrase for friend $uid")
@@ -1198,10 +1366,7 @@ class FirebaseKithRepository(
     }
 
     private fun cacheDecryptedSnap(snapId: String, bundleBytes: ByteArray) {
-        runCatching {
-            val dir = File(appContext.filesDir, "snaps/$snapId").apply { mkdirs() }
-            File(dir, "bundle.zip").writeBytes(bundleBytes)
-        }
+        snapCache.write(snapId, bundleBytes)
     }
 
     private suspend fun resolveFreshDriveToken(user: KithUser): String? {
@@ -1221,10 +1386,9 @@ class FirebaseKithRepository(
     }
 
     private fun readCachedSnap(snap: SnapItem): SnapDecodeResult.Ready? {
-        val bundleFile = File(appContext.filesDir, "snaps/${snap.id}/bundle.zip")
-        if (!bundleFile.exists()) return null
+        val cached = snapCache.read(snap.id) ?: return null
         return runCatching {
-            val decoded = SnapBundleCodec.unpack(bundleFile.readBytes())
+            val decoded = SnapBundleCodec.unpack(cached)
             SnapDecodeResult.Ready(
                 mediaType = runCatching { SnapMediaType.valueOf(decoded.manifest.mediaType) }
                     .getOrDefault(snap.mediaType),
@@ -1240,9 +1404,3 @@ class FirebaseKithRepository(
     }
 }
 
-private fun generateInviteCode(): String {
-    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    val rng = SecureRandom()
-    val suffix = (1..6).map { alphabet[rng.nextInt(alphabet.length)] }.joinToString("")
-    return "JOIN-$suffix"
-}

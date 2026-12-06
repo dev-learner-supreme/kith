@@ -96,6 +96,7 @@ fun KithRoot(
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeFriends by viewModel.activeFriends.collectAsStateWithLifecycle()
+    val allFriends by viewModel.allFriends.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val snaps by viewModel.snaps.collectAsStateWithLifecycle()
     val friendMemories by viewModel.friendMemories.collectAsStateWithLifecycle()
@@ -131,13 +132,15 @@ fun KithRoot(
                 )
             }
             when (val auth = authState) {
-        AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired -> {
+        AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired,
+        is AuthState.Offline -> {
             AuthGateScreen(
                 authState = auth,
                 isFirebaseConfigured = viewModel.isFirebaseConfigured,
                 statusMessage = uiState.statusMessage,
                 onGoogleIdToken = viewModel::signInWithGoogleIdToken,
                 onRedeemInviteCode = viewModel::redeemAppInviteCode,
+                onRetry = viewModel::retrySignIn,
                 onSignOut = viewModel::signOut
             )
         }
@@ -257,7 +260,8 @@ fun KithRoot(
                             onCloseSnap = { viewModel.openSnapViewer(null) },
                             onRetryDecrypt = viewModel::retryDecryptActiveSnap,
                             onSnapBack = viewModel::snapBackTo,
-                            onSetReaction = viewModel::setReactionBadge
+                            onSetReaction = viewModel::setReactionBadge,
+                            onFindFriends = { viewModel.selectTab(KithTab.MEMORIES) }
                         )
                         KithTab.CAMERA -> CameraScreen(
                             draft = uiState.cameraDraft,
@@ -281,7 +285,7 @@ fun KithRoot(
                             segment = uiState.memoriesSegment,
                             friendBubbles = friendMemories,
                             groupBubbles = groupMemories,
-                            activeFriends = activeFriends,
+                            friends = allFriends,
                             selectedBubbleId = uiState.selectedBubbleId,
                             generatedInviteCode = uiState.generatedInviteCode,
                             appearanceMode = uiState.appearanceMode,
@@ -297,6 +301,8 @@ fun KithRoot(
                             },
                             onCreateInviteCode = viewModel::createAppInviteCode,
                             onAddFriend = viewModel::addFriend,
+                            onAcceptFriendRequest = viewModel::acceptFriendRequest,
+                            onDeclineFriendRequest = viewModel::declineFriendRequest,
                             onRemoveFriend = viewModel::removeFriend,
                             onSetFriendPassphrase = viewModel::setFriendPassphrase,
                             onCreateGroup = viewModel::createGroup,

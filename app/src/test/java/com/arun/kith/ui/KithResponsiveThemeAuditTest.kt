@@ -63,6 +63,7 @@ class KithResponsiveThemeAuditTest {
                     statusMessage = null,
                     onGoogleIdToken = {},
                     onRedeemInviteCode = {},
+                    onRetry = {},
                     onSignOut = {}
                 )
             }

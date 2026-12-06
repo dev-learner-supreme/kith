@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
@@ -61,6 +62,7 @@ fun AuthGateScreen(
     statusMessage: String?,
     onGoogleIdToken: (String) -> Unit,
     onRedeemInviteCode: (String) -> Unit,
+    onRetry: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -129,6 +131,11 @@ fun AuthGateScreen(
                                     inviteCodeInput = inviteCodeInput,
                                     onInviteCodeChange = { inviteCodeInput = it },
                                     onRedeem = { onRedeemInviteCode(inviteCodeInput) },
+                                    onSignOut = onSignOut
+                                )
+                                is AuthState.Offline -> OfflineContent(
+                                    email = authState.email,
+                                    onRetry = onRetry,
                                     onSignOut = onSignOut
                                 )
                                 AuthState.SignedOut, is AuthState.Ready -> SignInContent(
@@ -371,6 +378,49 @@ private fun SignInContent(
         Icon(Icons.Rounded.AccountCircle, contentDescription = null)
         Spacer(modifier = Modifier.size(8.dp))
         Text(if (isFirebaseConfigured) "Continue with Google" else "Enter Local Preview")
+    }
+}
+
+@Composable
+private fun OfflineContent(
+    email: String,
+    onRetry: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Icon(
+        imageVector = Icons.Rounded.CloudOff,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(30.dp)
+    )
+    Text(
+        text = "You're offline",
+        style = MaterialTheme.typography.titleLarge,
+        textAlign = TextAlign.Center
+    )
+    Text(
+        text = if (email.isBlank()) {
+            "Kith could not reach the server. Your session is safe."
+        } else {
+            "Kith could not reach the server for $email. Your session is safe."
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center
+    )
+    Button(
+        onClick = onRetry,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        Text("Try again")
+    }
+    TextButton(
+        onClick = onSignOut,
+        modifier = Modifier.height(48.dp)
+    ) {
+        Text("Sign out")
     }
 }
 

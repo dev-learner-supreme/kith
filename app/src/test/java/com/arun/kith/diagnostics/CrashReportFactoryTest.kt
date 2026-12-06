@@ -103,6 +103,38 @@ class CrashReportFactoryTest {
     }
 
     @Test
+    fun emailAddressesAreRedactedFromMessagesStacksAndExtras() {
+        val throwable = IllegalStateException(
+            "permission denied for arun@example.com writing to users/arun@example.com"
+        ).apply {
+            stackTrace = arrayOf(
+                StackTraceElement(
+                    "com.arun.kith.Mailer",
+                    "notify",
+                    "Mailer.kt",
+                    12
+                )
+            )
+        }
+
+        val report = build(
+            throwable = throwable,
+            breadcrumbs = listOf("auth:ready for arun@example.com"),
+            extra = mapOf("email" to "arun@example.com", "count" to 3)
+        )
+
+        assertThat(report["message"] as String).doesNotContain("arun@example.com")
+        assertThat(report["message"] as String).contains("[email]")
+        assertThat(report["stackTrace"] as String).doesNotContain("arun@example.com")
+        @Suppress("UNCHECKED_CAST")
+        val crumbs = report["breadcrumbs"] as List<String>
+        assertThat(crumbs.single()).isEqualTo("auth:ready for [email]")
+        assertThat(report["email"]).isEqualTo("[email]")
+        assertThat(report["email"] as String).doesNotContain("arun@example.com")
+        assertThat(report["count"]).isEqualTo(3)
+    }
+
+    @Test
     fun unknownReportKindsAreRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             build(kind = "telemetry")

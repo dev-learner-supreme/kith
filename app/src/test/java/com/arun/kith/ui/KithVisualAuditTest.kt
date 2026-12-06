@@ -35,6 +35,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.arun.kith.data.model.FriendStatus
+import com.arun.kith.ui.caption.CaptionStyleSheet
 import com.arun.kith.KithRoot
 import com.arun.kith.camera.DualSnapComposer
 import com.arun.kith.crypto.InMemoryFriendVault
@@ -51,11 +56,13 @@ import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.ui.screens.AuthGateScreen
 import com.arun.kith.ui.screens.CameraScreen
 import com.arun.kith.ui.screens.InboxScreen
+import com.arun.kith.ui.screens.MemoriesScreen
 import com.arun.kith.ui.screens.createCameraPreview
 import com.arun.kith.ui.screens.supportsFrontBackConcurrent
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
+import kotlinx.coroutines.runBlocking
 import com.google.common.truth.Truth.assertThat
 import org.junit.Before
 import org.junit.Rule
@@ -109,6 +116,7 @@ class KithVisualAuditTest {
                     statusMessage = null,
                     onGoogleIdToken = {},
                     onRedeemInviteCode = {},
+                    onRetry = {},
                     onSignOut = {}
                 )
             }
@@ -640,7 +648,7 @@ class KithVisualAuditTest {
         val colourBefore = draft.captionDesign.colorArgb
         composeTestRule.onNodeWithContentDescription("Hue")
             .performScrollTo()
-            .performTouchInput { click(centerRight) }
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         composeTestRule.waitForIdle()
 
         assertThat(draft.captionDesign.font).isEqualTo(CaptionFont.SCRIPT)
@@ -943,6 +951,240 @@ class KithVisualAuditTest {
             )
         }
         captureFrames("animation-capture-to-review", frameCount = 8, rootView = hostView)
+    }
+
+    @Test
+    fun offlineAuthScreenKeepsTheSessionAndOffersRetry() {
+        var retried = 0
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                AuthGateScreen(
+                    authState = AuthState.Offline("tester@example.com"),
+                    isFirebaseConfigured = true,
+                    statusMessage = null,
+                    onGoogleIdToken = {},
+                    onRedeemInviteCode = {},
+                    onRetry = { retried++ },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("You're offline").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Try again").performClick()
+
+        assertThat(retried).isEqualTo(1)
+        composeTestRule.onNodeWithText("Sign out").assertIsDisplayed()
+    }
+
+    @Test
+    fun captionStyleSheetIsFullyUsableWithoutGestures() {
+        var design by mutableStateOf(CaptionDesign())
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                CaptionStyleSheet(
+                    caption = "Accessible",
+                    design = design,
+                    onDesignChange = { design = it },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithContentDescription("Move left")
+            .performScrollTo()
+            .performClick()
+        assertThat(design.x).isLessThan(0.5f)
+
+        composeTestRule.onNodeWithContentDescription("Move up")
+            .performScrollTo()
+            .performClick()
+        assertThat(design.y).isLessThan(0.82f)
+
+        composeTestRule.onNodeWithContentDescription("Caption size")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        assertThat(design.scale).isEqualTo(2f)
+
+        composeTestRule.onNodeWithContentDescription("Caption tilt")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(90f) }
+        assertThat(design.rotation).isEqualTo(90f)
+
+        composeTestRule.onNodeWithContentDescription("Hue")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        assertThat(design.colorArgb).isNotEqualTo(0xFFFFFFFFL)
+    }
+
+    @Test
+    fun captionStyleSheetRendersAtLargeFontScale() {
+        composeTestRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 1.5f)
+            ) {
+                KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                    CaptionStyleSheet(
+                        caption = "Large text",
+                        design = CaptionDesign(),
+                        onDesignChange = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Caption style").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Blush").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Glow").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Colour").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun recipientWithoutAPasswordCanSetOneInsideTheSendSheet() {
+        val repo = newRepository()
+        val friends = repo.friends.value
+        val groups = repo.groups.value
+        var savedUid: String? = null
+        var savedPassphrase: String? = null
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                AuditSurface {
+                    CameraScreen(
+                        draft = CameraDraftState(
+                            mediaType = SnapMediaType.DUAL_PHOTO,
+                            capturedBytes = samplePhoto()
+                        ),
+                        friends = friends,
+                        groups = groups,
+                        driveConnected = true,
+                        onOpenDriveSettings = {},
+                        onMediaTypeChange = {},
+                        onToggleCamera = {},
+                        onTogglePipCorner = {},
+                        onConcurrentSupportDetected = {},
+                        onCaptionChange = {},
+                        onCaptionDesignChange = {},
+                        onMediaCaptured = { _, _, _ -> },
+                        onCaptureError = {},
+                        onDiscard = {},
+                        onSend = { _, _ -> },
+                        onSetFriendPassphrase = { uid, passphrase ->
+                            savedUid = uid
+                            savedPassphrase = passphrase
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("Send To").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Dev").performClick()
+        composeTestRule.onNodeWithText("Shared password for Dev").assertIsDisplayed()
+
+        composeTestRule.onNode(hasSetTextAction()).performTextInput("shared-secret")
+        composeTestRule.onNodeWithText("Save").performClick()
+
+        assertThat(savedUid).isEqualTo("uid_dev")
+        assertThat(savedPassphrase).isEqualTo("shared-secret")
+    }
+
+    @Test
+    fun pendingFriendRequestShowsAcceptAndDecline() {
+        var acceptedUid: String? = null
+        val requester = com.arun.kith.data.model.Friend(
+            uid = "uid_nina",
+            displayName = "Nina",
+            email = "nina@example.com",
+            friendCode = "KITH-5520",
+            status = FriendStatus.PENDING
+        )
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                MemoriesScreen(
+                    currentUser = KithUser(
+                        uid = "uid_me",
+                        displayName = "Me",
+                        email = "me@example.com",
+                        friendCode = "KITH-4829"
+                    ),
+                    segment = MemoriesSegment.FRIENDS,
+                    friendBubbles = emptyList(),
+                    groupBubbles = emptyList(),
+                    friends = listOf(requester),
+                    selectedBubbleId = null,
+                    generatedInviteCode = null,
+                    appearanceMode = AppearanceMode.DARK,
+                    paletteStyle = PaletteStyle.PASTEL_PURPLE,
+                    hapticsEnabled = true,
+                    isFirebaseConfigured = true,
+                    isCheckingUpdate = false,
+                    updateStatus = null,
+                    onSelectSegment = {},
+                    onOpenBubble = {},
+                    onOpenSnap = {},
+                    onCreateInviteCode = {},
+                    onAddFriend = {},
+                    onAcceptFriendRequest = { acceptedUid = it },
+                    onDeclineFriendRequest = {},
+                    onRemoveFriend = {},
+                    onSetFriendPassphrase = { _, _ -> },
+                    onCreateGroup = { _, _ -> },
+                    onConnectGoogleDrive = {},
+                    onDisconnectGoogleDrive = {},
+                    onSetAppearanceMode = {},
+                    onSetPaletteStyle = {},
+                    onCheckForUpdate = {},
+                    onInstallUpdate = { _, _ -> },
+                    onSignOut = {},
+                    onSetHapticsEnabled = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("Manage Friends").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Requests").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Accept").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Decline").performScrollTo().assertIsDisplayed()
+
+        assertThat(acceptedUid).isEqualTo("uid_nina")
+    }
+
+    @Test
+    fun emptyInboxCanPointPeopleToFriends() {
+        var opened = false
+        val user = KithUser(
+            uid = "uid_me",
+            displayName = "Me",
+            email = "me@example.com",
+            friendCode = "KITH-4829"
+        )
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                InboxScreen(
+                    currentUser = user,
+                    snaps = emptyList(),
+                    activeSnapId = null,
+                    activeSnapDecode = null,
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = {},
+                    onSetReaction = { _, _ -> },
+                    onFindFriends = { opened = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Find friends").performClick()
+
+        assertThat(opened).isTrue()
     }
 
     @Composable

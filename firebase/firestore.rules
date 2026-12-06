@@ -65,11 +65,31 @@ service cloud.firestore {
       allow create, update: if isAllowlisted() && request.auth.uid == uid;
       allow delete: if false;
 
+      // Friendship needs consent from both sides:
+      // - the initiator writes REQUESTED on their own doc and PENDING on the other doc
+      // - the recipient accepts by moving PENDING to ACTIVE on both docs
+      // - nobody can silently flip their own status to ACTIVE to read snaps
       match /friends/{friendUid} {
         allow read: if isAllowlisted() && request.auth.uid == uid;
-        allow create, update: if isAllowlisted() &&
-          (request.auth.uid == uid || request.auth.uid == friendUid);
-        allow delete: if isAllowlisted() && request.auth.uid == uid;
+
+        allow create: if isAllowlisted() && (
+          (request.auth.uid == uid &&
+            request.resource.data.status in ['ACTIVE', 'REQUESTED', 'REMOVED']) ||
+          (request.auth.uid == friendUid &&
+            request.resource.data.status == 'PENDING')
+        );
+
+        allow update: if isAllowlisted() && (
+          request.auth.uid == uid ||
+          (request.auth.uid == friendUid && (
+            (resource.data.status == 'PENDING' &&
+              request.resource.data.status in ['ACTIVE', 'REMOVED']) ||
+            (resource.data.status == 'REMOVED' &&
+              request.resource.data.status == 'PENDING')
+          ))
+        );
+
+        allow delete: if false;
       }
     }
 

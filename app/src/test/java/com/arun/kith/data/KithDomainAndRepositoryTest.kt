@@ -2,14 +2,20 @@ package com.arun.kith.data
 
 import com.arun.kith.crypto.InMemoryFriendVault
 import com.arun.kith.crypto.KithEnvelopeCrypto
+import com.arun.kith.data.cache.InMemorySnapCache
 import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.CaptionFont
+import com.arun.kith.data.model.FriendStatus
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
@@ -218,6 +224,108 @@ class KithDomainAndRepositoryTest {
         assertThat(decoded.captionDesign.underline).isTrue()
         assertThat(decoded.captionDesign.x).isEqualTo(0.3f)
         assertThat(decoded.captionDesign.colorArgb).isEqualTo(0xFFFFB300L)
+    }
+
+    @Test
+    fun friendRequestsMustBeAcceptedBeforeASnapCanBeSent() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true,
+            autoAcceptFriendRequests = false
+        )
+
+        val requested = repo.addFriendByCode("KITH-5520").getOrThrow()
+        assertThat(requested.displayName).isEqualTo("Nina")
+        assertThat(requested.status).isEqualTo(FriendStatus.REQUESTED)
+        assertThat(repo.friends.value.filter { it.status == FriendStatus.ACTIVE }.map { it.uid }).doesNotContain("uid_nina")
+
+        repo.setFriendPassphrase(requested.uid, "shared-secret")
+        val blocked = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 2 },
+            reactionBytes = null,
+            caption = "too early",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf(requested.uid),
+            groupId = null
+        )
+        assertThat(blocked.isFailure).isTrue()
+        assertThat(blocked.exceptionOrNull()?.message)
+            .isEqualTo("Only accepted friends can receive snaps")
+
+        repo.acceptFriendRequest(requested.uid).getOrThrow()
+        assertThat(repo.friends.value.filter { it.status == FriendStatus.ACTIVE }.map { it.uid }).contains("uid_nina")
+
+        val sent = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 2 },
+            reactionBytes = null,
+            caption = "welcome",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf(requested.uid),
+            groupId = null
+        )
+        assertThat(sent.isSuccess).isTrue()
+    }
+
+    @Test
+    fun decliningAFriendRequestHidesTheBubbleAndBlocksSending() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true,
+            autoAcceptFriendRequests = false
+        )
+        val requested = repo.addFriendByCode("KITH-5520").getOrThrow()
+
+        repo.declineFriendRequest(requested.uid).getOrThrow()
+
+        val declined = repo.friends.value.first { it.uid == "uid_nina" }
+        assertThat(declined.status).isEqualTo(FriendStatus.REMOVED)
+        assertThat(repo.friendMemories.value.none { it.id.contains("uid_nina") }).isTrue()
+        assertThat(repo.friends.value.filter { it.status == FriendStatus.ACTIVE }.map { it.uid }).doesNotContain("uid_nina")
+    }
+
+    @Test
+    fun signOutClearsTheDecryptedMediaCache() = runTest {
+        val cache = InMemorySnapCache()
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true,
+            snapCache = cache
+        )
+        cache.write("snap_cached", ByteArray(32) { 7 })
+        assertThat(cache.size).isEqualTo(1)
+
+        repo.signOut()
+
+        assertThat(cache.size).isEqualTo(0)
+        assertThat(cache.read("snap_cached")).isNull()
+    }
+
+    @Test
+    fun appInviteCode_canOnlyBeRedeemedOnceEvenUnderConcurrentAttempts() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        val code = repo.createAppInviteCode().getOrThrow()
+
+        val results = withContext(Dispatchers.Default) {
+            (1..8).map {
+                async { repo.redeemAppInviteCode(code) }
+            }.awaitAll()
+        }
+
+        assertThat(results.count { it.isSuccess }).isEqualTo(1)
+        assertThat(results.count { it.isFailure }).isEqualTo(7)
     }
 
     @Test

@@ -53,6 +53,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -75,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -166,6 +173,23 @@ fun captionTextStyle(
     )
 }
 
+/**
+ * Picks a pill and chrome colour that keep the caption readable: dark text gets
+ * a light pill, light text keeps the familiar dark pill.
+ */
+internal fun captionPillColor(textColor: Color, editing: Boolean): Color {
+    val darkText = textColor.luminance() < 0.4f
+    return if (darkText) {
+        Color.White.copy(alpha = if (editing) 0.92f else 0.86f)
+    } else {
+        Color.Black.copy(alpha = if (editing) 0.8f else 0.58f)
+    }
+}
+
+internal fun captionChromeColor(textColor: Color): Color {
+    return if (textColor.luminance() < 0.4f) Color(0xFF1A1A1A) else Color.White
+}
+
 @Composable
 fun CaptionLayer(
     caption: String,
@@ -223,7 +247,7 @@ fun CaptionLayer(
         }
 
         val containerColor by animateColorAsState(
-            targetValue = Color.Black.copy(alpha = if (editing) 0.8f else 0.58f),
+            targetValue = captionPillColor(rendered.colorArgb.let { Color(it.toInt()) }, editing),
             animationSpec = KithMotion.effects(),
             label = "kith-caption-container"
         )
@@ -261,6 +285,7 @@ fun CaptionLayer(
             CaptionContent(
                 caption = caption,
                 design = rendered,
+                chromeColor = captionChromeColor(Color(rendered.colorArgb.toInt())),
                 editing = editing,
                 onCaptionChange = onCaptionChange,
                 onDone = onDone,
@@ -329,6 +354,7 @@ private suspend fun PointerInputScope.detectCaptionGestures(
 private fun CaptionContent(
     caption: String,
     design: CaptionDesign,
+    chromeColor: Color,
     editing: Boolean,
     onCaptionChange: (String) -> Unit,
     onDone: () -> Unit,
@@ -393,7 +419,7 @@ private fun CaptionContent(
                             style = captionTextStyle(
                                 design,
                                 textColor,
-                                color = Color.White.copy(alpha = 0.65f)
+                                color = chromeColor.copy(alpha = 0.65f)
                             )
                         )
                     }
@@ -406,8 +432,8 @@ private fun CaptionContent(
                     text = "Add a caption",
                     style = captionTextStyle(
                         design,
-                        Color.White,
-                        color = Color.White.copy(alpha = 0.8f)
+                        chromeColor,
+                        color = chromeColor.copy(alpha = 0.8f)
                     ),
                     maxLines = 1
                 )
@@ -433,17 +459,17 @@ private fun CaptionContent(
                 Text(
                     text = "${caption.length}/${KithDomainRules.MAX_CAPTION_LENGTH}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
+                    color = chromeColor.copy(alpha = 0.72f)
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onRequestStyle) {
-                        Text("Style", color = Color.White)
+                        Text("Style", color = chromeColor)
                     }
                     TextButton(onClick = {
                         keyboardController?.hide()
                         onDone()
                     }) {
-                        Text("Done", color = Color.White)
+                        Text("Done", color = chromeColor)
                     }
                 }
             }
@@ -626,6 +652,40 @@ fun CaptionStyleSheet(
                 }
             )
 
+            Text("Position", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NudgeButton(Icons.Rounded.ArrowBack, "Move left") {
+                    onDesignChange(design.copy(x = (design.x - 0.06f).coerceIn(0.04f, 0.96f)))
+                }
+                NudgeButton(Icons.Rounded.ArrowForward, "Move right") {
+                    onDesignChange(design.copy(x = (design.x + 0.06f).coerceIn(0.04f, 0.96f)))
+                }
+                NudgeButton(Icons.Rounded.KeyboardArrowUp, "Move up") {
+                    onDesignChange(design.copy(y = (design.y - 0.06f).coerceIn(0.04f, 0.96f)))
+                }
+                NudgeButton(Icons.Rounded.KeyboardArrowDown, "Move down") {
+                    onDesignChange(design.copy(y = (design.y + 0.06f).coerceIn(0.04f, 0.96f)))
+                }
+            }
+
+            Text("Size", style = MaterialTheme.typography.titleSmall)
+            ValueSlider(
+                label = "Caption size",
+                value = design.scale,
+                valueRange = 0.6f..2.2f,
+                display = "${(design.scale * 100).toInt()}%",
+                onValueChange = { onDesignChange(design.copy(scale = it)) }
+            )
+
+            Text("Tilt", style = MaterialTheme.typography.titleSmall)
+            ValueSlider(
+                label = "Caption tilt",
+                value = design.rotation,
+                valueRange = 0f..360f,
+                display = "${design.rotation.toInt()} deg",
+                onValueChange = { onDesignChange(design.copy(rotation = it)) }
+            )
+
             Text(
                 text = "Drag the caption to move it. Pinch to resize. Twist to tilt.",
                 style = MaterialTheme.typography.labelMedium,
@@ -652,8 +712,8 @@ private fun FontRow(
             )
             Surface(
                 modifier = Modifier
-                    .width(74.dp)
-                    .height(78.dp)
+                    .widthIn(min = 74.dp)
+                    .heightIn(min = 78.dp)
                     .clip(MaterialTheme.shapes.medium)
                     .then(
                         if (selected == font) {
@@ -773,6 +833,7 @@ private fun CaptionColorPicker(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GradientSlider(
     label: String,
@@ -781,42 +842,80 @@ private fun GradientSlider(
     onFractionChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(
+    Slider(
+        value = fraction.coerceIn(0f, 1f),
+        onValueChange = onFractionChange,
+        valueRange = 0f..1f,
         modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .semantics { contentDescription = label },
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(
+                        2.dp,
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                        CircleShape
+                    )
+            )
+        },
+        track = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(brush)
+            )
+        }
+    )
+}
+
+
+@Composable
+private fun NudgeButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    OutlinedIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp)
     ) {
-        val thumbSize = 20.dp
-        val travel = (maxWidth - thumbSize).coerceAtLeast(0.dp)
-        Box(
+        Icon(icon, contentDescription = label)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ValueSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    display: String,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
             modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(brush)
+                .weight(1f)
                 .semantics { contentDescription = label }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        onFractionChange(
-                            (down.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        )
-                        down.consume()
-                        drag(down.id) { change ->
-                            onFractionChange(
-                                (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            )
-                            change.consume()
-                        }
-                    }
-                }
         )
-        Box(
-            modifier = Modifier
-                .offset(x = travel * fraction.coerceIn(0f, 1f))
-                .size(thumbSize)
-                .clip(CircleShape)
-                .background(Color.White)
-                .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), CircleShape)
+        Text(
+            text = display,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(min = 44.dp)
         )
     }
 }
