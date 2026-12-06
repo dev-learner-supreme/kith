@@ -152,5 +152,4 @@ Google Fonts project.
 
 ## Status
 
-Early and opinionated. The next stop is the first invite-only release, then in-app updates so a new
-build can reach the people already using Kith without a trip to the Play Store.
+Closed invite-only beta (`0.1.3`) with in-app signed APK updates via `kith-releases`.

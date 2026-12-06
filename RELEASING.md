@@ -88,7 +88,7 @@ The debug token is not needed in the release APK.
 
 ## Current beta decision: free limited distribution
 
-Kith 0.1.2 is a closed beta for 5–10 friends, so the free Android Developer
+Kith is in closed beta for 5–10 friends, so the free Android Developer
 Console limited-distribution account is the chosen route.
 
 1. Confirm the package key is the **release** certificate. The console must show
