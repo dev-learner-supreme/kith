@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material.icons.rounded.VerticalAlignTop
@@ -120,6 +121,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -212,10 +215,16 @@ fun CameraScreen(
     forcedCaptionEditing: Boolean? = null,
     onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> },
     captureMode: CaptureMode = CaptureMode.REAR,
-    onCaptureModeChange: (CaptureMode) -> Unit = {}
+    onCaptureModeChange: (CaptureMode) -> Unit = {},
+    onSetPrimaryFront: (Boolean) -> Unit = {}
 ) {
-    val effectivePrimaryFront = captureMode == CaptureMode.FRONT
     val includeFrontCamera = captureMode == CaptureMode.BOTH
+    val selfieOn = includeFrontCamera
+    val effectivePrimaryFront = if (includeFrontCamera) {
+        draft.primaryFront
+    } else {
+        captureMode == CaptureMode.FRONT
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -332,27 +341,16 @@ fun CameraScreen(
                     label = "Photo",
                     selected = draft.mediaType == SnapMediaType.DUAL_PHOTO,
                     onClick = { onMediaTypeChange(SnapMediaType.DUAL_PHOTO) },
+                    enabled = !isCapturingDual && !isRecording3s,
                     modifier = Modifier.weight(1f)
                 )
                 ModePill(
                     label = "3s Video",
                     selected = draft.mediaType == SnapMediaType.VIDEO_PIP,
                     onClick = { onMediaTypeChange(SnapMediaType.VIDEO_PIP) },
+                    enabled = !isCapturingDual && !isRecording3s,
                     modifier = Modifier.weight(1f)
                 )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CaptureMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = captureMode == mode,
-                        onClick = { onCaptureModeChange(mode) },
-                        label = { Text(mode.label) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
 
@@ -614,9 +612,40 @@ fun CameraScreen(
         // Controls row
         if (draft.capturedBytes == null) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                FilterChip(
+                    selected = selfieOn,
+                    enabled = !isCapturingDual && !isRecording3s,
+                    onClick = {
+                        if (selfieOn) {
+                            onCaptureModeChange(
+                                if (draft.primaryFront) CaptureMode.FRONT else CaptureMode.REAR
+                            )
+                        } else {
+                            onSetPrimaryFront(captureMode == CaptureMode.FRONT)
+                            onCaptureModeChange(CaptureMode.BOTH)
+                        }
+                    },
+                    label = { Text("PiP") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = "Picture in picture"
+                        )
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Picture in picture"
+                    }
+                )
+            }
+
+            Box(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = Alignment.Center
             ) {
                 Button(
                     onClick = {
@@ -660,7 +689,7 @@ fun CameraScreen(
                                                             context = context,
                                                             lifecycleOwner = lifecycleOwner,
                                                             controller = controller,
-                                                            primaryFront = draft.primaryFront
+                                                            primaryFront = effectivePrimaryFront
                                                         )
                                                     }.getOrNull()
                                                 } else {
@@ -723,7 +752,27 @@ fun CameraScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.size(48.dp))
+                IconButton(
+                    enabled = !isCapturingDual && !isRecording3s,
+                    onClick = {
+                        if (selfieOn) {
+                            onToggleCamera()
+                        } else {
+                            val nextFront = captureMode != CaptureMode.FRONT
+                            onSetPrimaryFront(nextFront)
+                            onCaptureModeChange(
+                                if (nextFront) CaptureMode.FRONT else CaptureMode.REAR
+                            )
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    Icon(
+                        Icons.Rounded.Cameraswitch,
+                        contentDescription = "Switch camera",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else {
             val controlsHeight by animateDpAsState(
@@ -1230,28 +1279,29 @@ private suspend fun captureDualPhotoBytes(
     val primaryRaw: ByteArray
     val pipRaw: ByteArray
 
-    if (controller.isConcurrentBound &&
-        controller.primaryImageCapture != null &&
-        controller.pipImageCapture != null
-    ) {
+    val primaryCapture = controller.primaryImageCapture ?: error("Camera is not ready")
+    val pipCapture = controller.pipImageCapture
+
+    if (controller.isConcurrentBound && pipCapture != null) {
         // Simultaneous single-frame capture across both rear and front sensors.
         val pair = coroutineScope {
-            val pDeferred = async { takePhotoToBytes(context, controller.primaryImageCapture!!) }
-            val pipDeferred = async { takePhotoToBytes(context, controller.pipImageCapture!!) }
+            val pDeferred = async { takePhotoToBytes(context, primaryCapture) }
+            val pipDeferred = async { takePhotoToBytes(context, pipCapture) }
             pDeferred.await() to pipDeferred.await()
         }
         primaryRaw = pair.first
         pipRaw = pair.second
     } else {
         // Sequential hardware fallback when device ISP lacks concurrent front+back streams.
-        primaryRaw = takePhotoToBytes(context, controller.primaryImageCapture!!)
-        val provider = controller.cameraProvider!!
-        val previewView = controller.primaryPreviewView!!
+        primaryRaw = takePhotoToBytes(context, primaryCapture)
+        val provider = controller.cameraProvider ?: error("Camera provider is unavailable")
+        val previewView = controller.primaryPreviewView ?: error("Camera preview is unavailable")
         withContext(Dispatchers.Main) {
             bindSingleCameraUseCases(provider, lifecycleOwner, previewView, !primaryFront, controller)
         }
         delay(280L)
-        pipRaw = takePhotoToBytes(context, controller.primaryImageCapture!!)
+        val oppositeCapture = controller.primaryImageCapture ?: error("Camera was unbound during capture")
+        pipRaw = takePhotoToBytes(context, oppositeCapture)
         withContext(Dispatchers.Main) {
             bindSingleCameraUseCases(provider, lifecycleOwner, previewView, primaryFront, controller)
         }
@@ -1285,7 +1335,8 @@ private suspend fun captureOppositeReactionPhoto(
         bindSingleCameraUseCases(provider, lifecycleOwner, previewView, !primaryFront, controller)
     }
     delay(280L)
-    val raw = takePhotoToBytes(context, controller.primaryImageCapture!!)
+    val oppositeCapture = controller.primaryImageCapture ?: error("Camera was unbound during capture")
+    val raw = takePhotoToBytes(context, oppositeCapture)
     withContext(Dispatchers.Main) {
         bindSingleCameraUseCases(provider, lifecycleOwner, previewView, primaryFront, controller)
     }

@@ -111,6 +111,11 @@ fun KithRoot(
     val viewModel: KithViewModel = viewModel(
         factory = KithViewModel.Factory(repository, themePreferences)
     )
+    LaunchedEffect(Unit) {
+        if (captureMode == CaptureMode.FRONT) {
+            viewModel.setPrimaryFront(true)
+        }
+    }
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeFriends by viewModel.activeFriends.collectAsStateWithLifecycle()
@@ -310,6 +315,7 @@ fun KithRoot(
                             onOpenDriveSettings = { viewModel.selectTab(KithTab.MEMORIES) },
                             onMediaTypeChange = viewModel::setMediaType,
                             onToggleCamera = viewModel::togglePrimaryCamera,
+                            onSetPrimaryFront = viewModel::setPrimaryFront,
                             onTogglePipCorner = viewModel::togglePipCorner,
                             onConcurrentSupportDetected = viewModel::setConcurrentDualSupport,
                             onCaptionChange = viewModel::updateCaption,
@@ -317,7 +323,13 @@ fun KithRoot(
                             onMediaCaptured = viewModel::onMediaCaptured,
                             onCaptureError = viewModel::reportError,
                             onDiscard = viewModel::discardCapture,
-                            onSend = viewModel::sendCapturedSnap
+                            onSend = viewModel::sendCapturedSnap,
+                            onSetFriendPassphrase = viewModel::setFriendPassphrase,
+                            captureMode = captureMode,
+                            onCaptureModeChange = { mode ->
+                                captureMode = mode
+                                cameraPreferences.setCaptureMode(mode)
+                            }
                         )
                         KithTab.MEMORIES -> MemoriesScreen(
                             currentUser = auth.user,

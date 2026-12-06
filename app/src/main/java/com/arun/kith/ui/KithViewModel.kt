@@ -227,6 +227,12 @@ class KithViewModel(
         }
     }
 
+    fun setPrimaryFront(front: Boolean) {
+        _uiState.update {
+            it.copy(cameraDraft = it.cameraDraft.copy(primaryFront = front))
+        }
+    }
+
     fun togglePipCorner() {
         _uiState.update {
             val next = if (it.cameraDraft.pipCorner == PipCorner.TOP_LEFT) {
