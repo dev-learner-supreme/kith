@@ -152,4 +152,4 @@ Google Fonts project.
 
 ## Status
 
-Closed invite-only beta (`0.1.5`) with in-app signed APK updates via `kith-releases`.
+Closed invite-only beta (`0.1.6`) with in-app signed APK updates via `kith-releases`.
