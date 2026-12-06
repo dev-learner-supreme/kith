@@ -91,7 +91,11 @@ The debug token is not needed in the release APK.
 Kith 0.1.0 is a closed beta for 5–10 friends, so the free Android Developer
 Console limited-distribution account is the chosen route.
 
-1. Wait for `com.arun.kith` to change from **In review** to **Registered**.
+1. Confirm the package key is the **release** certificate. The console must show
+   the SHA-256 from the top of this file (`4D:A1:...:C5:AF`). If it shows another
+   key, choose **Add key** on the package page and add the release SHA-256. The
+   release APK cannot verify against a different certificate. Wait for both the
+   package and the key to change from **In review** to **Registered**.
 2. Android Developer Console -> Devices -> Add device.
 3. Scan the QR code on the tester's phone, or share the generated link. The
    tester authorises the device and sends back the code; enter it and add the
