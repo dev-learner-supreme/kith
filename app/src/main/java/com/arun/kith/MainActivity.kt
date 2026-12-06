@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
@@ -37,13 +38,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.ui.KithHapticsProvider
 import com.arun.kith.ui.KithMotion
@@ -90,6 +94,11 @@ fun KithRoot(
     forcedPaletteStyle: PaletteStyle? = null,
     forcedImeVisible: Boolean? = null
 ) {
+    val context = LocalContext.current
+    val cameraPreferences = remember(context) { CameraPreferences(context) }
+    var frontCameraEnabled by remember {
+        mutableStateOf(cameraPreferences.isFrontCameraEnabled())
+    }
     val viewModel: KithViewModel = viewModel(
         factory = KithViewModel.Factory(repository, themePreferences)
     )

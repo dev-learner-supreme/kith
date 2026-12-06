@@ -63,6 +63,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignCenter
@@ -191,7 +193,9 @@ fun CameraScreen(
     onDiscard: () -> Unit,
     onSend: (recipientFriendUids: List<String>, groupId: String?) -> Unit,
     forcedCaptionEditing: Boolean? = null,
-    onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> }
+    onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> },
+    frontCameraEnabled: Boolean = true,
+    onFrontCameraEnabledChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -306,7 +310,7 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ModePill(
-                    label = "Dual Photo",
+                    label = "Photo",
                     selected = draft.mediaType == SnapMediaType.DUAL_PHOTO,
                     onClick = { onMediaTypeChange(SnapMediaType.DUAL_PHOTO) },
                     modifier = Modifier.weight(1f)
@@ -316,6 +320,29 @@ fun CameraScreen(
                     selected = draft.mediaType == SnapMediaType.VIDEO_PIP,
                     onClick = { onMediaTypeChange(SnapMediaType.VIDEO_PIP) },
                     modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                FilterChip(
+                    selected = frontCameraEnabled,
+                    onClick = { onFrontCameraEnabledChange(!frontCameraEnabled) },
+                    label = {
+                        Text(if (frontCameraEnabled) "Selfie on" else "Selfie off")
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (frontCameraEnabled) {
+                                Icons.Rounded.Person
+                            } else {
+                                Icons.Rounded.PersonOff
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 )
             }
         }
@@ -337,6 +364,7 @@ fun CameraScreen(
                     CameraXDualSurface(
                         primaryFront = draft.primaryFront,
                         mediaType = draft.mediaType,
+                        frontCameraEnabled = frontCameraEnabled,
                         primaryView = primaryView,
                         pipView = pipView,
                         controller = controller,
@@ -423,7 +451,11 @@ fun CameraScreen(
                     ) {
                         Text(
                             text = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
-                                "3s Clip Ready (${"%.1fs".format(draft.capturedDurationMs / 1000f)} + Reaction PiP)"
+                                if (draft.reactionBytes != null) {
+                                    "3s Clip Ready (${"%.1fs".format(draft.capturedDurationMs / 1000f)} + Reaction PiP)"
+                                } else {
+                                    "3s Clip Ready (${"%.1fs".format(draft.capturedDurationMs / 1000f)})"
+                                }
                             } else {
                                 "Dual Snap Ready"
                             },
@@ -443,6 +475,7 @@ fun CameraScreen(
             val showReactionOverlay = draft.reactionBytes != null &&
                 (draft.capturedBytes == null || draft.mediaType == SnapMediaType.VIDEO_PIP)
             val showLivePip = draft.capturedBytes == null &&
+                frontCameraEnabled &&
                 hasCameraPermission &&
                 draft.concurrentDualSupported == true &&
                 draft.mediaType == SnapMediaType.DUAL_PHOTO
@@ -608,14 +641,18 @@ fun CameraScreen(
                                                 event.error == VideoRecordEvent.Finalize.ERROR_NONE &&
                                                 videoBytes.isNotEmpty()
                                             ) {
-                                                val reactionBytes = runCatching {
-                                                    captureOppositeReactionPhoto(
-                                                        context = context,
-                                                        lifecycleOwner = lifecycleOwner,
-                                                        controller = controller,
-                                                        primaryFront = draft.primaryFront
-                                                    )
-                                                }.getOrNull()
+                                                val reactionBytes = if (frontCameraEnabled) {
+                                                    runCatching {
+                                                        captureOppositeReactionPhoto(
+                                                            context = context,
+                                                            lifecycleOwner = lifecycleOwner,
+                                                            controller = controller,
+                                                            primaryFront = draft.primaryFront
+                                                        )
+                                                    }.getOrNull()
+                                                } else {
+                                                    null
+                                                }
                                                 onMediaCaptured(videoBytes, reactionBytes, recordedMs)
                                             } else {
                                                 onCaptureError("Recording failed. Please try the 3s clip again.")
@@ -632,18 +669,19 @@ fun CameraScreen(
                                 scope.launch {
                                     isCapturingDual = true
                                     runCatching {
-                                        captureDualPhotoBytes(
+                                        captureSelectedPhotoBytes(
                                             context = context,
                                             lifecycleOwner = lifecycleOwner,
                                             controller = controller,
                                             primaryFront = draft.primaryFront,
                                             pipCorner = draft.pipCorner,
-                                            pipBorderColor = pipBorderColor
+                                            pipBorderColor = pipBorderColor,
+                                            includeFrontCamera = frontCameraEnabled
                                         )
-                                    }.onSuccess { (composited, reaction) ->
-                                        onMediaCaptured(composited, reaction, 0L)
+                                    }.onSuccess { (photoBytes, reaction) ->
+                                        onMediaCaptured(photoBytes, reaction, 0L)
                                     }.onFailure {
-                                        onCaptureError("Could not capture both cameras. Please try again.")
+                                        onCaptureError("Could not take the photo. Please try again.")
                                     }
                                     isCapturingDual = false
                                 }
@@ -976,6 +1014,7 @@ private fun ModePill(
 private fun CameraXDualSurface(
     primaryFront: Boolean,
     mediaType: SnapMediaType,
+    frontCameraEnabled: Boolean,
     primaryView: PreviewView,
     pipView: PreviewView,
     controller: CameraControllerHolder,
@@ -985,7 +1024,7 @@ private fun CameraXDualSurface(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(primaryFront, mediaType, lifecycleOwner) {
+    DisposableEffect(primaryFront, mediaType, frontCameraEnabled, lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
         future.addListener(
@@ -998,7 +1037,11 @@ private fun CameraXDualSurface(
                         }
                     )
 
-                    val boundConcurrent = if (hasFrontBackPair && mediaType == SnapMediaType.DUAL_PHOTO) {
+                    val boundConcurrent = if (
+                        hasFrontBackPair &&
+                        mediaType == SnapMediaType.DUAL_PHOTO &&
+                        frontCameraEnabled
+                    ) {
                         runCatching {
                             bindConcurrentPhotoUseCases(
                                 provider = provider,
@@ -1125,6 +1168,37 @@ private fun bindSingleCameraUseCases(
     controller.videoCapture = videoCapture
     controller.primaryPreviewView = previewView
     controller.isConcurrentBound = false
+}
+
+private suspend fun captureSelectedPhotoBytes(
+    context: Context,
+    lifecycleOwner: LifecycleOwner,
+    controller: CameraControllerHolder,
+    primaryFront: Boolean,
+    pipCorner: PipCorner,
+    pipBorderColor: Int,
+    includeFrontCamera: Boolean
+): Pair<ByteArray, ByteArray?> {
+    if (includeFrontCamera) {
+        return captureDualPhotoBytes(
+            context = context,
+            lifecycleOwner = lifecycleOwner,
+            controller = controller,
+            primaryFront = primaryFront,
+            pipCorner = pipCorner,
+            pipBorderColor = pipBorderColor
+        )
+    }
+
+    val imageCapture = controller.primaryImageCapture
+        ?: error("Camera is not ready")
+    val raw = takePhotoToBytes(context, imageCapture)
+    val single = withContext(Dispatchers.Default) {
+        DualSnapComposer.bitmapToJpegBytes(
+            DualSnapComposer.normalizeJpeg(raw, mirrorHorizontally = primaryFront)
+        )
+    }
+    return single to null
 }
 
 private suspend fun captureDualPhotoBytes(

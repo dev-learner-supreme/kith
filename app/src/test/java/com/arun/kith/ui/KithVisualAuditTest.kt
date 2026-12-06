@@ -1044,6 +1044,46 @@ class KithVisualAuditTest {
     }
 
     @Test
+    fun selfieCameraCanBeTurnedOffForTheNextCapture() {
+        var enabled by mutableStateOf(true)
+        val changes = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                AuditSurface {
+                    CameraScreen(
+                        draft = CameraDraftState(),
+                        friends = emptyList(),
+                        groups = emptyList(),
+                        driveConnected = true,
+                        onOpenDriveSettings = {},
+                        onMediaTypeChange = {},
+                        onToggleCamera = {},
+                        onTogglePipCorner = {},
+                        onConcurrentSupportDetected = {},
+                        onCaptionChange = {},
+                        onCaptionDesignChange = {},
+                        onMediaCaptured = { _, _, _ -> },
+                        onCaptureError = {},
+                        onDiscard = {},
+                        onSend = { _, _ -> },
+                        frontCameraEnabled = enabled,
+                        onFrontCameraEnabledChange = {
+                            changes += it
+                            enabled = it
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("Selfie on").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        assertThat(changes).containsExactly(false)
+        composeTestRule.onNodeWithText("Selfie off").assertIsDisplayed()
+    }
+
+    @Test
     fun recipientWithoutAPasswordCanSetOneInsideTheSendSheet() {
         val repo = newRepository()
         val friends = repo.friends.value

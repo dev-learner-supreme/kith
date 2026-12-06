@@ -60,7 +60,7 @@ class KithUiScreenshotTest {
         composeTestRule.waitForIdle()
 
         // Default landing tab: Camera
-        composeTestRule.onNodeWithText("Dual Photo").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Photo").assertIsDisplayed()
         composeTestRule.onNodeWithText("3s Video").assertIsDisplayed()
         captureScreenshot(hostView, "01-camera-tab.png")
 
