@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,6 +53,7 @@ import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.prefs.CaptureMode
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.ui.screens.AuthGateScreen
 import com.arun.kith.ui.screens.CameraScreen
@@ -1044,9 +1046,9 @@ class KithVisualAuditTest {
     }
 
     @Test
-    fun selfieCameraCanBeTurnedOffForTheNextCapture() {
-        var enabled by mutableStateOf(true)
-        val changes = mutableListOf<Boolean>()
+    fun cameraModeCanBeSwitchedBetweenRearFrontAndBoth() {
+        var mode by mutableStateOf(CaptureMode.REAR)
+        val changes = mutableListOf<CaptureMode>()
         composeTestRule.setContent {
             KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
                 AuditSurface {
@@ -1066,21 +1068,43 @@ class KithVisualAuditTest {
                         onCaptureError = {},
                         onDiscard = {},
                         onSend = { _, _ -> },
-                        frontCameraEnabled = enabled,
-                        onFrontCameraEnabledChange = {
+                        captureMode = mode,
+                        onCaptureModeChange = {
                             changes += it
-                            enabled = it
+                            mode = it
                         }
                     )
                 }
             }
         }
 
-        composeTestRule.onNodeWithText("Selfie on").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Front").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertThat(changes).containsExactly(CaptureMode.FRONT)
+
+        composeTestRule.onNodeWithText("Both").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertThat(changes).containsExactly(CaptureMode.FRONT, CaptureMode.BOTH)
+    }
+
+    @Test
+    fun settingsSheetCanBeClosed() {
+        val repo = newRepository()
+        composeTestRule.setContent {
+            KithRoot(
+                repository = repo,
+                forcedAppearanceMode = AppearanceMode.DARK,
+                forcedPaletteStyle = PaletteStyle.PASTEL_PURPLE
+            )
+        }
+        composeTestRule.onNodeWithText("Memories").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Settings and Updates").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Close").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        assertThat(changes).containsExactly(false)
-        composeTestRule.onNodeWithText("Selfie off").assertIsDisplayed()
+        assertThat(composeTestRule.onAllNodesWithText("Close").fetchSemanticsNodes()).isEmpty()
     }
 
     @Test

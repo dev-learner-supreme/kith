@@ -88,7 +88,7 @@ The debug token is not needed in the release APK.
 
 ## Current beta decision: free limited distribution
 
-Kith 0.1.0 is a closed beta for 5–10 friends, so the free Android Developer
+Kith 0.1.1 is a closed beta for 5–10 friends, so the free Android Developer
 Console limited-distribution account is the chosen route.
 
 1. Confirm the package key is the **release** certificate. The console must show
@@ -105,7 +105,7 @@ Console limited-distribution account is the chosen route.
    without Play Console. Do not enable enforcement, or testers will be locked
    out. The rules and the allowlist still protect data.
 6. In-app updates work normally once `kith-releases` has `version.json` and the
-   APK. Updates are signed with the same release key and install over 0.1.0.
+   APK. Updates are signed with the same release key and install over 0.1.1.
 
 If this grows beyond 50 devices or needs enforced App Check, move to full
 distribution or Play Console (one-time US$25); do not pay for both.

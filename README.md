@@ -13,11 +13,12 @@ to babysit.
 Most social apps are built to keep you scrolling. Kith is built to get you out of it. Open the app,
 capture something, send it to a friend or a group, close the app. That is the whole loop.
 
-- Photos with or without a selfie. A per-capture Selfie switch adds the front camera; leave it off
-  for a plain rear-camera photo. The choice is remembered on the device.
-- Dual capture uses CameraX concurrent mode, with an automatic sequential fallback on phones that
-  cannot run both cameras at once.
-- Three-second videos, with the front-camera reaction only when Selfie is on.
+- One photo from the rear camera, the front camera, or both. An explicit Rear / Front / Both selector
+  sits under the mode pills; Rear is the default, so a selfie is never forced. The choice is remembered.
+- Both uses CameraX concurrent mode, with an automatic sequential fallback on phones that cannot run
+  both cameras at once.
+- Pinch the viewfinder to zoom; the zoom is applied to both lenses in Both mode.
+- Three-second videos, with the front-camera reaction only when Both is selected.
 - Short captions, 120 characters, styled and placed right on the photo.
 - One-tap reaction badges a day later, no threads, no typing.
 - Memories bubbles for every friendship and every group, so the history stays warm.

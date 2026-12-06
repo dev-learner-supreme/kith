@@ -48,6 +48,7 @@ import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.prefs.CameraPreferences
+import com.arun.kith.data.prefs.CaptureMode
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.ui.KithHapticsProvider
 import com.arun.kith.ui.KithMotion
@@ -96,8 +97,8 @@ fun KithRoot(
 ) {
     val context = LocalContext.current
     val cameraPreferences = remember(context) { CameraPreferences(context) }
-    var frontCameraEnabled by remember {
-        mutableStateOf(cameraPreferences.isFrontCameraEnabled())
+    var captureMode by remember {
+        mutableStateOf(cameraPreferences.captureMode())
     }
     val viewModel: KithViewModel = viewModel(
         factory = KithViewModel.Factory(repository, themePreferences)

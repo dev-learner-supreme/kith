@@ -13,21 +13,20 @@ import org.robolectric.annotation.Config
 class CameraPreferencesTest {
 
     @Test
-    fun selfieCameraIsOnByDefault() {
+    fun rearCameraIsTheDefault() {
         val context = ApplicationProvider.getApplicationContext<Application>()
 
-        assertThat(CameraPreferences(context).isFrontCameraEnabled()).isTrue()
+        assertThat(CameraPreferences(context).captureMode()).isEqualTo(CaptureMode.REAR)
     }
 
     @Test
-    fun choiceSurvivesANewInstance() {
+    fun chosenModeSurvivesANewInstance() {
         val context = ApplicationProvider.getApplicationContext<Application>()
 
-        CameraPreferences(context).setFrontCameraEnabled(false)
+        CameraPreferences(context).setCaptureMode(CaptureMode.FRONT)
+        assertThat(CameraPreferences(context).captureMode()).isEqualTo(CaptureMode.FRONT)
 
-        assertThat(CameraPreferences(context).isFrontCameraEnabled()).isFalse()
-
-        CameraPreferences(context).setFrontCameraEnabled(true)
-        assertThat(CameraPreferences(context).isFrontCameraEnabled()).isTrue()
+        CameraPreferences(context).setCaptureMode(CaptureMode.BOTH)
+        assertThat(CameraPreferences(context).captureMode()).isEqualTo(CaptureMode.BOTH)
     }
 }

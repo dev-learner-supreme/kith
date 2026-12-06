@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
@@ -29,6 +30,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +108,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -133,6 +136,7 @@ import com.arun.kith.data.model.FriendGroup
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.prefs.CaptureMode
 import com.arun.kith.ui.CameraDraftState
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.media.FittedMediaBox
@@ -172,6 +176,19 @@ private class CameraControllerHolder {
     var primaryPreviewView: PreviewView? = null
     var pipPreviewView: PreviewView? = null
     var isConcurrentBound: Boolean = false
+    var cameras: List<Camera> = emptyList()
+    var linearZoom: Float = 0f
+
+    fun updateZoom(value: Float) {
+        linearZoom = value.coerceIn(0f, 1f)
+        applyZoom()
+    }
+
+    fun applyZoom() {
+        cameras.forEach { camera ->
+            runCatching { camera.cameraControl.setLinearZoom(linearZoom) }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,9 +211,11 @@ fun CameraScreen(
     onSend: (recipientFriendUids: List<String>, groupId: String?) -> Unit,
     forcedCaptionEditing: Boolean? = null,
     onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> },
-    frontCameraEnabled: Boolean = true,
-    onFrontCameraEnabledChange: (Boolean) -> Unit = {}
+    captureMode: CaptureMode = CaptureMode.REAR,
+    onCaptureModeChange: (CaptureMode) -> Unit = {}
 ) {
+    val effectivePrimaryFront = captureMode == CaptureMode.FRONT
+    val includeFrontCamera = captureMode == CaptureMode.BOTH
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -324,34 +343,36 @@ fun CameraScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = frontCameraEnabled,
-                    onClick = { onFrontCameraEnabledChange(!frontCameraEnabled) },
-                    label = {
-                        Text(if (frontCameraEnabled) "Selfie on" else "Selfie off")
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (frontCameraEnabled) {
-                                Icons.Rounded.Person
-                            } else {
-                                Icons.Rounded.PersonOff
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
+                CaptureMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = captureMode == mode,
+                        onClick = { onCaptureModeChange(mode) },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
         // Viewfinder / Captured preview frame
+        val pinchZoomModifier = if (hasCameraPermission && draft.capturedBytes == null) {
+            Modifier.pointerInput(Unit) {
+                detectTransformGestures { _, _, pinch, _ ->
+                    controller.updateZoom(
+                        nextLinearZoom(controller.linearZoom, pinch)
+                    )
+                }
+            }
+        } else {
+            Modifier
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .then(pinchZoomModifier)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF0E0C14))
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
@@ -362,9 +383,9 @@ fun CameraScreen(
             if (draft.capturedBytes == null) {
                 if (hasCameraPermission) {
                     CameraXDualSurface(
-                        primaryFront = draft.primaryFront,
+                        primaryFront = effectivePrimaryFront,
                         mediaType = draft.mediaType,
-                        frontCameraEnabled = frontCameraEnabled,
+                        frontCameraEnabled = includeFrontCamera,
                         primaryView = primaryView,
                         pipView = pipView,
                         controller = controller,
@@ -398,9 +419,9 @@ fun CameraScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
-                                "Record a 3s clip with a front-camera reaction."
+                                "Record a 3s clip from the chosen camera."
                             } else {
-                                "Capture the front and rear cameras together."
+                                "Choose rear, front, or both cameras."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFB7AFC9),
@@ -475,7 +496,7 @@ fun CameraScreen(
             val showReactionOverlay = draft.reactionBytes != null &&
                 (draft.capturedBytes == null || draft.mediaType == SnapMediaType.VIDEO_PIP)
             val showLivePip = draft.capturedBytes == null &&
-                frontCameraEnabled &&
+                includeFrontCamera &&
                 hasCameraPermission &&
                 draft.concurrentDualSupported == true &&
                 draft.mediaType == SnapMediaType.DUAL_PHOTO
@@ -597,14 +618,6 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onToggleCamera,
-                    enabled = !isCapturingDual && !isRecording3s,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Rounded.Cameraswitch, contentDescription = "Swap primary lens")
-                }
-
                 Button(
                     onClick = {
                         if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
@@ -641,7 +654,7 @@ fun CameraScreen(
                                                 event.error == VideoRecordEvent.Finalize.ERROR_NONE &&
                                                 videoBytes.isNotEmpty()
                                             ) {
-                                                val reactionBytes = if (frontCameraEnabled) {
+                                                val reactionBytes = if (includeFrontCamera) {
                                                     runCatching {
                                                         captureOppositeReactionPhoto(
                                                             context = context,
@@ -673,10 +686,10 @@ fun CameraScreen(
                                             context = context,
                                             lifecycleOwner = lifecycleOwner,
                                             controller = controller,
-                                            primaryFront = draft.primaryFront,
+                                            primaryFront = effectivePrimaryFront,
                                             pipCorner = draft.pipCorner,
                                             pipBorderColor = pipBorderColor,
-                                            includeFrontCamera = frontCameraEnabled
+                                            includeFrontCamera = includeFrontCamera
                                         )
                                     }.onSuccess { (photoBytes, reaction) ->
                                         onMediaCaptured(photoBytes, reaction, 0L)
@@ -1072,6 +1085,7 @@ private fun CameraXDualSurface(
         )
         onDispose {
             runCatching { future.get().unbindAll() }
+            controller.cameras = emptyList()
         }
     }
 
@@ -1124,7 +1138,7 @@ private fun bindConcurrentPhotoUseCases(
     )
 
     provider.unbindAll()
-    provider.bindToLifecycle(listOf(primaryConfig, pipConfig))
+    val bound = provider.bindToLifecycle(listOf(primaryConfig, pipConfig))
 
     controller.cameraProvider = provider
     controller.primaryImageCapture = primaryCapture
@@ -1133,6 +1147,8 @@ private fun bindConcurrentPhotoUseCases(
     controller.primaryPreviewView = primaryView
     controller.pipPreviewView = pipView
     controller.isConcurrentBound = true
+    controller.cameras = bound.cameras
+    controller.applyZoom()
     return true
 }
 
@@ -1160,7 +1176,7 @@ private fun bindSingleCameraUseCases(
     val videoCapture = VideoCapture.withOutput(recorder)
 
     provider.unbindAll()
-    provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
+    val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
 
     controller.cameraProvider = provider
     controller.primaryImageCapture = imageCapture
@@ -1168,6 +1184,8 @@ private fun bindSingleCameraUseCases(
     controller.videoCapture = videoCapture
     controller.primaryPreviewView = previewView
     controller.isConcurrentBound = false
+    controller.cameras = listOf(camera)
+    controller.applyZoom()
 }
 
 private suspend fun captureSelectedPhotoBytes(
