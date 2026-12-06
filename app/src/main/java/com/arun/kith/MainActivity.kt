@@ -345,6 +345,7 @@ fun KithRoot(
                             friends = allFriends,
                             selectedBubbleId = uiState.selectedBubbleId,
                             generatedInviteCode = uiState.generatedInviteCode,
+                            statusMessage = uiState.statusMessage,
                             appearanceMode = uiState.appearanceMode,
                             paletteStyle = uiState.paletteStyle,
                             appIcon = appIcon,

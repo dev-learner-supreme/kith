@@ -10,7 +10,9 @@ import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.repository.FriendTransactionPlan
 import com.arun.kith.data.repository.InMemoryKithRepository
+import com.arun.kith.data.repository.planAddFriendTransaction
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -343,5 +345,28 @@ class KithDomainAndRepositoryTest {
         assertThat(repo.redeemAppInviteCode("JOIN-WRONG").isFailure).isTrue()
         assertThat(repo.redeemAppInviteCode(code).isSuccess).isTrue()
         assertThat(repo.redeemAppInviteCode(code).isFailure).isTrue()
+    }
+
+    @Test
+    fun planAddFriendTransaction_preventsSelfAcceptingOwnPendingRequest() {
+        // Fresh request: initiator -> REQUESTED, peer -> PENDING
+        assertThat(planAddFriendTransaction(myStatus = null, theirStatus = null))
+            .isEqualTo(FriendTransactionPlan(FriendStatus.REQUESTED, FriendStatus.PENDING))
+
+        // Re-request after decline/removal: initiator -> REQUESTED, peer -> PENDING
+        assertThat(planAddFriendTransaction(FriendStatus.REMOVED, FriendStatus.REMOVED))
+            .isEqualTo(FriendTransactionPlan(FriendStatus.REQUESTED, FriendStatus.PENDING))
+
+        // Duplicate tap while peer still hasn't replied (their doc is PENDING): must NOT become ACTIVE!
+        assertThat(planAddFriendTransaction(FriendStatus.REQUESTED, FriendStatus.PENDING))
+            .isEqualTo(FriendTransactionPlan(FriendStatus.REQUESTED, null))
+
+        // Mutual add when peer already requested us (their doc is REQUESTED): both become ACTIVE
+        assertThat(planAddFriendTransaction(FriendStatus.PENDING, FriendStatus.REQUESTED))
+            .isEqualTo(FriendTransactionPlan(FriendStatus.ACTIVE, FriendStatus.ACTIVE))
+
+        // One-sided reconnect when peer still considers us ACTIVE: own becomes ACTIVE cleanly
+        assertThat(planAddFriendTransaction(FriendStatus.REMOVED, FriendStatus.ACTIVE))
+            .isEqualTo(FriendTransactionPlan(FriendStatus.ACTIVE, null))
     }
 }

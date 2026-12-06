@@ -20,6 +20,23 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid)).data.status == 'ACTIVE';
     }
 
+    function hasPeerFriendStatus(ownerUid, peerUid, statuses) {
+      return exists(/databases/$(database)/documents/users/$(ownerUid)/friends/$(peerUid)) &&
+        get(/databases/$(database)/documents/users/$(ownerUid)/friends/$(peerUid)).data.status in statuses;
+    }
+
+    function isInvitePair(ownerUid, peerUid) {
+      return request.resource.data.inviteCode is string &&
+        exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)) &&
+        get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == true &&
+        (
+          (get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.createdByUid == ownerUid &&
+           get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == peerUid) ||
+          (get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.createdByUid == peerUid &&
+           get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == ownerUid)
+        );
+    }
+
     // Invite-only gate:
     // - Founding users exist in allowlist/{email}
     // - Any new user can self-add their email ONLY in the same atomic batch that redeems
@@ -66,24 +83,39 @@ service cloud.firestore {
       allow delete: if false;
 
       // Friendship needs consent from both sides:
-      // - the initiator writes REQUESTED on their own doc and PENDING on the other doc
-      // - the recipient accepts by moving PENDING to ACTIVE on both docs
-      // - nobody can silently flip their own status to ACTIVE to read snaps
+      // - Initiator reads target's single edge doc to check status, then writes REQUESTED on own doc and PENDING on target's doc.
+      // - Recipient accepts (moving initiator's REQUESTED -> ACTIVE and own PENDING -> ACTIVE) or declines (-> REMOVED).
+      // - Invitees auto-connect as ACTIVE on initial creation only when backed by the redeemed invites/{code} doc.
       match /friends/{friendUid} {
-        allow read: if isAllowlisted() && request.auth.uid == uid;
+        allow get: if isAllowlisted() &&
+          (request.auth.uid == uid || request.auth.uid == friendUid);
+        allow list: if isAllowlisted() && request.auth.uid == uid;
 
         allow create: if isAllowlisted() && (
-          (request.auth.uid == uid &&
-            request.resource.data.status in ['ACTIVE', 'REQUESTED', 'REMOVED']) ||
-          (request.auth.uid == friendUid &&
-            request.resource.data.status == 'PENDING')
+          (request.auth.uid == uid && (
+            request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
+            (request.resource.data.status == 'ACTIVE' && (
+              hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']) ||
+              isInvitePair(uid, friendUid)
+            ))
+          )) ||
+          (request.auth.uid == friendUid && (
+            request.resource.data.status == 'PENDING' ||
+            (request.resource.data.status == 'ACTIVE' && isInvitePair(uid, friendUid))
+          ))
         );
 
         allow update: if isAllowlisted() && (
-          request.auth.uid == uid ||
+          (request.auth.uid == uid && (
+            request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
+            (request.resource.data.status == 'ACTIVE' &&
+              hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']))
+          )) ||
           (request.auth.uid == friendUid && (
-            (resource.data.status == 'PENDING' &&
+            (resource.data.status == 'REQUESTED' &&
               request.resource.data.status in ['ACTIVE', 'REMOVED']) ||
+            (resource.data.status == 'PENDING' &&
+              request.resource.data.status == 'PENDING') ||
             (resource.data.status == 'REMOVED' &&
               request.resource.data.status == 'PENDING')
           ))

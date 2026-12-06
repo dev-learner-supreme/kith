@@ -32,6 +32,7 @@ import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.diagnostics.Diagnostics
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -724,6 +725,16 @@ class FirebaseKithRepository(
         _authState.value = AuthState.Ready(user)
         attachListeners(user.uid)
 
+        val invitedByUid = allowDoc.getString("invitedByUid").orEmpty()
+        val inviteCode = allowDoc.getString("inviteCode").orEmpty()
+        if (invitedByUid.isNotBlank() && inviteCode.isNotBlank() && invitedByUid != user.uid) {
+            runCatching {
+                connectWithInviterIfNeeded(user, invitedByUid, inviteCode)
+            }.onFailure { err ->
+                Diagnostics.recordCaughtError("invite-autoconnect", err)
+            }
+        }
+
         // Restore only the Drive link state here. Requesting OAuth during every app
         // bootstrap can show the account/consent selector again. Tokens are refreshed
         // lazily by resolveFreshDriveToken() when the user actually sends a snap.
@@ -783,7 +794,7 @@ class FirebaseKithRepository(
         require(code.isNotBlank()) { "Enter a valid invite code" }
 
         val now = System.currentTimeMillis()
-        val inviterUid = firestore.runTransaction { transaction ->
+        firestore.runTransaction { transaction ->
             val inviteRef = firestore.collection("invites").document(code)
             val inviteSnap = transaction.get(inviteRef)
             check(inviteSnap.exists()) { "Invite code not found" }
@@ -809,18 +820,56 @@ class FirebaseKithRepository(
             inviter
         }.await()
 
+        // bootstrapSignedInUser() runs connectWithInviterIfNeeded() once user & friendCode exist.
         bootstrapSignedInUser()
+    }
 
-        // Auto-connect the new user with the friend who invited them if available.
-        if (inviterUid.isNotBlank() && inviterUid != firebaseUser.uid) {
-            runCatching {
-                val inviterDoc = firestore.collection("users").document(inviterUid).get().await()
-                val inviterCode = inviterDoc.getString("friendCode").orEmpty()
-                if (inviterCode.isNotBlank()) {
-                    addFriendByCode(inviterCode)
-                }
-            }
+    private suspend fun connectWithInviterIfNeeded(
+        current: KithUser,
+        inviterUid: String,
+        inviteCode: String
+    ) {
+        val myFriendRef = firestore.collection("users").document(current.uid)
+            .collection("friends").document(inviterUid)
+        if (myFriendRef.get().await().exists()) {
+            return
         }
+        val inviterDoc = firestore.collection("users").document(inviterUid).get().await()
+        if (!inviterDoc.exists()) return
+        val inviterCode = inviterDoc.getString("friendCode").orEmpty()
+        val inviterName = inviterDoc.getString("displayName") ?: "Friend"
+        val inviterEmail = inviterDoc.getString("email").orEmpty()
+
+        val theirFriendRef = firestore.collection("users").document(inviterUid)
+            .collection("friends").document(current.uid)
+        val now = System.currentTimeMillis()
+
+        val batch = firestore.batch()
+        batch.set(
+            myFriendRef,
+            mapOf(
+                "uid" to inviterUid,
+                "displayName" to inviterName,
+                "email" to inviterEmail,
+                "friendCode" to inviterCode,
+                "status" to FriendStatus.ACTIVE.name,
+                "inviteCode" to inviteCode,
+                "updatedAtEpochMs" to now
+            )
+        )
+        batch.set(
+            theirFriendRef,
+            mapOf(
+                "uid" to current.uid,
+                "displayName" to current.displayName,
+                "email" to current.email,
+                "friendCode" to current.friendCode,
+                "status" to FriendStatus.ACTIVE.name,
+                "inviteCode" to inviteCode,
+                "updatedAtEpochMs" to now
+            )
+        )
+        batch.commit().await()
     }
 
     override suspend fun connectGoogleDrive(accessToken: String): Result<String> = runCatching {
@@ -888,53 +937,30 @@ class FirebaseKithRepository(
         )
 
         val resultingStatus = firestore.runTransaction { transaction ->
-            val existingTheir = transaction.get(theirRef)
-            val theirStatus = runCatching {
-                FriendStatus.valueOf(
-                    existingTheir.getString("status") ?: FriendStatus.REMOVED.name
-                )
-            }.getOrDefault(FriendStatus.REMOVED)
-
-            when (theirStatus) {
-                FriendStatus.ACTIVE -> {
-                    transaction.set(
-                        myRef,
-                        mine + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
-                    )
-                    FriendStatus.ACTIVE
-                }
-
-                FriendStatus.PENDING, FriendStatus.REQUESTED -> {
-                    // The other person already asked; entering their code is consent.
-                    transaction.set(
-                        myRef,
-                        mine + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
-                    )
-                    transaction.set(
-                        theirRef,
-                        theirs + mapOf("status" to FriendStatus.ACTIVE.name, "updatedAtEpochMs" to now)
-                    )
-                    FriendStatus.ACTIVE
-                }
-
-                FriendStatus.REMOVED -> {
-                    transaction.set(
-                        myRef,
-                        mine + mapOf(
-                            "status" to FriendStatus.REQUESTED.name,
-                            "updatedAtEpochMs" to now
-                        )
-                    )
-                    transaction.set(
-                        theirRef,
-                        theirs + mapOf(
-                            "status" to FriendStatus.PENDING.name,
-                            "updatedAtEpochMs" to now
-                        )
-                    )
-                    FriendStatus.REQUESTED
-                }
+            val existingMine = transaction.get(myRef)
+            val myStatus = existingMine.takeIf { it.exists() }?.let { snap ->
+                runCatching { FriendStatus.valueOf(snap.getString("status").orEmpty()) }.getOrNull()
             }
+            val existingTheir = transaction.get(theirRef)
+            val theirStatus = existingTheir.takeIf { it.exists() }?.let { snap ->
+                runCatching { FriendStatus.valueOf(snap.getString("status").orEmpty()) }.getOrNull()
+            }
+            if (myStatus == FriendStatus.ACTIVE && theirStatus == FriendStatus.ACTIVE) {
+                error("$targetName is already your friend")
+            }
+
+            val plan = planAddFriendTransaction(myStatus = myStatus, theirStatus = theirStatus)
+            transaction.set(
+                myRef,
+                mine + mapOf("status" to plan.myNextStatus.name, "updatedAtEpochMs" to now)
+            )
+            if (plan.theirNextStatus != null) {
+                transaction.set(
+                    theirRef,
+                    theirs + mapOf("status" to plan.theirNextStatus.name, "updatedAtEpochMs" to now)
+                )
+            }
+            plan.myNextStatus
         }.await()
 
         Friend(
@@ -1484,5 +1510,34 @@ internal suspend fun <T> executeDriveUploadWithRefresh(
             }
         }
     }
+}
+
+internal data class FriendTransactionPlan(
+    val myNextStatus: FriendStatus,
+    val theirNextStatus: FriendStatus?
+)
+
+internal fun planAddFriendTransaction(
+    myStatus: FriendStatus?,
+    theirStatus: FriendStatus?
+): FriendTransactionPlan = when (theirStatus) {
+    FriendStatus.ACTIVE -> FriendTransactionPlan(
+        myNextStatus = FriendStatus.ACTIVE,
+        theirNextStatus = null
+    )
+    FriendStatus.REQUESTED -> FriendTransactionPlan(
+        // The peer already initiated a request to us; entering their code accepts it.
+        myNextStatus = FriendStatus.ACTIVE,
+        theirNextStatus = FriendStatus.ACTIVE
+    )
+    FriendStatus.PENDING -> FriendTransactionPlan(
+        // Keep the existing PENDING request untouched so a duplicate tap cannot self-accept.
+        myNextStatus = FriendStatus.REQUESTED,
+        theirNextStatus = null
+    )
+    FriendStatus.REMOVED, null -> FriendTransactionPlan(
+        myNextStatus = FriendStatus.REQUESTED,
+        theirNextStatus = FriendStatus.PENDING
+    )
 }
 

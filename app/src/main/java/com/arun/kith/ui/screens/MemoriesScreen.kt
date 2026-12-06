@@ -122,6 +122,7 @@ fun MemoriesScreen(
     friends: List<Friend>,
     selectedBubbleId: String?,
     generatedInviteCode: String?,
+    statusMessage: String? = null,
     appearanceMode: AppearanceMode,
     paletteStyle: PaletteStyle,
     hapticsEnabled: Boolean,
@@ -293,6 +294,7 @@ fun MemoriesScreen(
             myFriendCode = currentUser.friendCode,
             generatedInviteCode = generatedInviteCode,
             friends = friends,
+            statusMessage = statusMessage,
             onDismiss = { showFriendsSheet = false },
             onCreateInviteCode = onCreateInviteCode,
             onAddFriend = onAddFriend,
@@ -559,6 +561,7 @@ private fun ManageFriendsSheet(
     myFriendCode: String,
     generatedInviteCode: String?,
     friends: List<Friend>,
+    statusMessage: String? = null,
     onDismiss: () -> Unit,
     onCreateInviteCode: () -> Unit,
     onAddFriend: (String) -> Unit,
@@ -573,6 +576,7 @@ private fun ManageFriendsSheet(
         it.status == FriendStatus.ACTIVE || it.status == FriendStatus.REQUESTED
     }
     var codeInput by remember { mutableStateOf("") }
+    var copiedInvite by remember(generatedInviteCode) { mutableStateOf(false) }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -619,27 +623,22 @@ private fun ManageFriendsSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Button(
+                        onClick = onCreateInviteCode,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Button(
-                            onClick = onCreateInviteCode,
-                            modifier = Modifier.weight(1f).height(48.dp)
+                        Text("Generate Invite Code")
+                    }
+                    if (!generatedInviteCode.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", generatedInviteCode))
+                                copiedInvite = true
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("Generate Invite Code")
-                        }
-                        if (!generatedInviteCode.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", generatedInviteCode))
-                                },
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text(generatedInviteCode)
-                            }
+                            Text(if (copiedInvite) "Copied $generatedInviteCode" else "Copy $generatedInviteCode")
                         }
                     }
                 }
@@ -662,11 +661,41 @@ private fun ManageFriendsSheet(
                         onAddFriend(codeInput)
                         codeInput = ""
                     },
+                    enabled = codeInput.isNotBlank(),
                     modifier = Modifier.height(52.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Add")
+                }
+            }
+
+            if (!statusMessage.isNullOrBlank()) {
+                val isError = statusMessage.contains("could not", ignoreCase = true) ||
+                    statusMessage.contains("cannot", ignoreCase = true) ||
+                    statusMessage.contains("no allowlisted", ignoreCase = true) ||
+                    statusMessage.contains("permission", ignoreCase = true) ||
+                    statusMessage.contains("invalid", ignoreCase = true) ||
+                    statusMessage.contains("fail", ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
                 }
             }
 
