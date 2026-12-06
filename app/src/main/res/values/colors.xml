@@ -2,5 +2,6 @@
 <resources>
     <color name="kith_window_background">#FAF8FD</color>
     <color name="kith_window_accent">#7357B8</color>
-    <color name="ic_launcher_background">#D0BCFF</color>
+    <color name="ic_launcher_linen_background">#F2ECDE</color>
+    <color name="ic_launcher_polaroids_background">#252C3A</color>
 </resources>
