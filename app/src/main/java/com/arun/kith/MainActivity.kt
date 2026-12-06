@@ -171,6 +171,7 @@ fun KithRoot(
                 authState = auth,
                 isFirebaseConfigured = viewModel.isFirebaseConfigured,
                 statusMessage = uiState.statusMessage,
+                appIcon = appIcon,
                 onGoogleIdToken = viewModel::signInWithGoogleIdToken,
                 onRedeemInviteCode = viewModel::redeemAppInviteCode,
                 onRetry = viewModel::retrySignIn,
