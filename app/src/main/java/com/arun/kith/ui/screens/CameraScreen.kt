@@ -12,6 +12,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -30,6 +31,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +46,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -116,6 +119,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -127,6 +131,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -155,8 +161,55 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import kotlin.coroutines.resumeWithException
+
+internal fun capturingProgressLabel(
+    captureMode: CaptureMode,
+    effectivePrimaryFront: Boolean
+): String = when (captureMode) {
+    CaptureMode.BOTH -> "Capturing front & rear..."
+    CaptureMode.FRONT -> "Capturing front..."
+    CaptureMode.REAR -> if (effectivePrimaryFront) "Capturing front..." else "Capturing rear..."
+}
+
+internal fun focusRingTopLeftPx(
+    tapX: Float,
+    tapY: Float,
+    widthPx: Int,
+    heightPx: Int,
+    ringSizePx: Float
+): Pair<Int, Int> {
+    if (!tapX.isFinite() || !tapY.isFinite() || widthPx <= 0 || heightPx <= 0) {
+        return 0 to 0
+    }
+    val half = ringSizePx / 2f
+    val maxX = (widthPx - ringSizePx).coerceAtLeast(0f)
+    val maxY = (heightPx - ringSizePx).coerceAtLeast(0f)
+    val left = (tapX - half).coerceIn(0f, maxX).roundToInt()
+    val top = (tapY - half).coerceIn(0f, maxY).roundToInt()
+    return left to top
+}
+
+internal fun buildTapFocusAction(
+    previewView: PreviewView,
+    x: Float,
+    y: Float
+): FocusMeteringAction {
+    val point = previewView.meteringPointFactory.createPoint(x, y)
+    // Focus-only action (FLAG_AF) without AE/AWB so exposure stays untouched.
+    return FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
+        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+        .build()
+}
+
+private data class FocusRingState(
+    val x: Float,
+    val y: Float,
+    val id: Long
+)
 
 internal fun supportsFrontBackConcurrent(cameraPairs: List<List<Int>>): Boolean {
     return cameraPairs.any { lenses ->
@@ -180,6 +233,7 @@ private class CameraControllerHolder {
     var pipPreviewView: PreviewView? = null
     var isConcurrentBound: Boolean = false
     var cameras: List<Camera> = emptyList()
+    var primaryCamera: Camera? = null
     var linearZoom: Float = 0f
 
     fun updateZoom(value: Float) {
@@ -191,6 +245,16 @@ private class CameraControllerHolder {
         cameras.forEach { camera ->
             runCatching { camera.cameraControl.setLinearZoom(linearZoom) }
         }
+    }
+
+    fun focusAt(x: Float, y: Float): Boolean {
+        val camera = primaryCamera ?: return false
+        val previewView = primaryPreviewView ?: return false
+        val action = buildTapFocusAction(previewView, x, y)
+        return runCatching {
+            camera.cameraControl.startFocusAndMetering(action)
+            true
+        }.getOrDefault(false)
     }
 }
 
@@ -355,6 +419,18 @@ fun CameraScreen(
         }
 
         // Viewfinder / Captured preview frame
+        var focusIndicator by remember { mutableStateOf<FocusRingState?>(null) }
+        var viewfinderSize by remember { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(focusIndicator?.id) {
+            if (focusIndicator != null) {
+                delay(900L)
+                focusIndicator = null
+            }
+        }
+        LaunchedEffect(captureMode, effectivePrimaryFront, draft.capturedBytes != null) {
+            focusIndicator = null
+        }
+
         val pinchZoomModifier = if (hasCameraPermission && draft.capturedBytes == null) {
             Modifier.pointerInput(Unit) {
                 detectTransformGestures { _, _, pinch, _ ->
@@ -366,11 +442,32 @@ fun CameraScreen(
         } else {
             Modifier
         }
+        val tapToFocusModifier = if (
+            hasCameraPermission &&
+            draft.capturedBytes == null &&
+            !isCapturingDual &&
+            !isRecording3s
+        ) {
+            Modifier.pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    focusIndicator = FocusRingState(
+                        x = offset.x,
+                        y = offset.y,
+                        id = System.nanoTime()
+                    )
+                    controller.focusAt(offset.x, offset.y)
+                }
+            }
+        } else {
+            Modifier
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .onSizeChanged { viewfinderSize = it }
                 .then(pinchZoomModifier)
+                .then(tapToFocusModifier)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF0E0C14))
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
@@ -536,6 +633,26 @@ fun CameraScreen(
                 }
             }
 
+            val activeFocus = focusIndicator
+            if (activeFocus != null && hasCameraPermission && draft.capturedBytes == null) {
+                val density = LocalDensity.current
+                val ringSizeDp = 56.dp
+                val ringSizePx = with(density) { ringSizeDp.toPx() }
+                val (ringX, ringY) = focusRingTopLeftPx(
+                    tapX = activeFocus.x,
+                    tapY = activeFocus.y,
+                    widthPx = viewfinderSize.width,
+                    heightPx = viewfinderSize.height,
+                    ringSizePx = ringSizePx
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(ringX, ringY) }
+                        .size(ringSizeDp)
+                        .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                )
+            }
+
             if (isCapturingDual) {
                 Surface(
                     color = Color(0xAA000000),
@@ -547,7 +664,10 @@ fun CameraScreen(
                     ) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("Capturing front & rear...", color = Color.White)
+                        Text(
+                            text = capturingProgressLabel(captureMode, effectivePrimaryFront),
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -1135,6 +1255,7 @@ private fun CameraXDualSurface(
         onDispose {
             runCatching { future.get().unbindAll() }
             controller.cameras = emptyList()
+            controller.primaryCamera = null
         }
     }
 
@@ -1197,6 +1318,10 @@ private fun bindConcurrentPhotoUseCases(
     controller.pipPreviewView = pipView
     controller.isConcurrentBound = true
     controller.cameras = bound.cameras
+    val primaryFacing = if (primaryFront) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+    controller.primaryCamera = bound.cameras.firstOrNull { cam ->
+        runCatching { cam.cameraInfo.lensFacing == primaryFacing }.getOrDefault(false)
+    } ?: bound.cameras.firstOrNull()
     controller.applyZoom()
     return true
 }
@@ -1234,6 +1359,7 @@ private fun bindSingleCameraUseCases(
     controller.primaryPreviewView = previewView
     controller.isConcurrentBound = false
     controller.cameras = listOf(camera)
+    controller.primaryCamera = camera
     controller.applyZoom()
 }
 
