@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.arun.kith.crypto.AndroidKeystoreFriendVault
 import com.arun.kith.crypto.FriendPassphraseVault
@@ -18,6 +21,8 @@ import com.arun.kith.data.cache.InMemorySnapCache
 import com.arun.kith.data.cache.SnapCache
 import com.arun.kith.data.drive.DriveConnectionPrefs
 import com.arun.kith.data.drive.DriveHttpException
+import com.arun.kith.data.outbox.PendingSend
+import com.arun.kith.data.outbox.PendingSendStore
 import com.arun.kith.data.drive.GoogleDriveAuthHelper
 import com.arun.kith.data.drive.GoogleDriveStorageClient
 import com.arun.kith.data.model.AuthState
@@ -45,16 +50,21 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.FirebaseNetworkException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -95,8 +105,21 @@ interface KithRepository {
         durationMs: Long,
         pipCorner: PipCorner,
         recipientFriendUids: List<String>,
-        groupId: String?
+        groupId: String?,
+        snapId: String? = null
     ): Result<SnapItem>
+
+    /** True when Android reports a validated internet connection. */
+    fun isNetworkAvailable(): Boolean
+
+    /** True for failures worth retrying later without user input. */
+    fun isQueueableSendFailure(err: Throwable): Boolean
+
+    /** Encrypts and stores a send for the next online, authenticated session. */
+    suspend fun enqueuePendingSend(send: PendingSend): Result<Unit>
+
+    /** Tries every queued send; returns the number delivered. */
+    suspend fun flushPendingSends(): Result<Int>
 
     suspend fun loadSnapMedia(
         snap: SnapItem,
@@ -121,6 +144,10 @@ class InMemoryKithRepository(
     private val snapCache: SnapCache = InMemorySnapCache(),
     private val autoAcceptFriendRequests: Boolean = true
 ) : KithRepository {
+
+    /** Tests can turn this off to exercise the outbox. */
+    var networkAvailable: Boolean = true
+    private val pendingSends = mutableListOf<PendingSend>()
 
     private var currentUser = KithUser(
         uid = "uid_me",
@@ -470,7 +497,8 @@ class InMemoryKithRepository(
         durationMs: Long,
         pipCorner: PipCorner,
         recipientFriendUids: List<String>,
-        groupId: String?
+        groupId: String?,
+        snapId: String?
     ): Result<SnapItem> {
         if (!currentUser.driveConnected) {
             return Result.failure(IllegalStateException("Connect your Google Drive in Memories -> Settings first"))
@@ -528,11 +556,11 @@ class InMemoryKithRepository(
         )
         crypto.encryptSnapBundle(bundle, secrets)
 
-        val snapId = "snap_${UUID.randomUUID().toString().take(8)}"
-        localMediaBySnapId[snapId] = primaryBytes to reactionBytes
+        val resolvedSnapId = snapId ?: "snap_${UUID.randomUUID().toString().take(8)}"
+        localMediaBySnapId[resolvedSnapId] = primaryBytes to reactionBytes
 
         val item = SnapItem(
-            id = snapId,
+            id = resolvedSnapId,
             senderUid = currentUser.uid,
             senderName = currentUser.displayName,
             recipientUids = resolvedRecipients,
@@ -593,6 +621,40 @@ class InMemoryKithRepository(
         recomputeMemories()
     }
 
+    override fun isNetworkAvailable(): Boolean = networkAvailable
+
+    override fun isQueueableSendFailure(err: Throwable): Boolean = err is java.io.IOException
+
+    override suspend fun enqueuePendingSend(send: PendingSend): Result<Unit> = runCatching {
+        if (pendingSends.none { it.id == send.id }) pendingSends.add(send)
+    }
+
+    override suspend fun flushPendingSends(): Result<Int> = runCatching {
+        var delivered = 0
+        val queued = pendingSends.toList()
+        for (send in queued) {
+            val result = sendSnap(
+                mediaType = send.mediaType,
+                primaryBytes = send.primaryBytes,
+                reactionBytes = send.reactionBytes,
+                caption = send.caption,
+                captionDesign = send.captionDesign,
+                durationMs = send.durationMs,
+                pipCorner = send.pipCorner,
+                recipientFriendUids = send.recipientFriendUids,
+                groupId = send.groupId,
+                snapId = send.id
+            )
+            if (result.isSuccess) {
+                pendingSends.removeAll { it.id == send.id }
+                delivered += 1
+            } else {
+                break
+            }
+        }
+        delivered
+    }
+
     private fun recomputeMemories() {
         _friendMemories.value = KithDomainRules.buildFriendMemoryBubbles(
             currentUserUid = currentUser.uid,
@@ -645,6 +707,8 @@ class FirebaseKithRepository(
     override val isFirebaseConfigured: Boolean = FirebaseApp.getApps(appContext).isNotEmpty()
 
     private val notificationPrefs = SnapNotificationPrefs(appContext)
+    private val outboxStore by lazy { PendingSendStore(File(appContext.filesDir, "outbox")) }
+    private val outboxMutex = Mutex()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val auth by lazy { FirebaseAuth.getInstance() }
@@ -698,6 +762,16 @@ class FirebaseKithRepository(
     }
 
     init {
+        if (isFirebaseConfigured) {
+            runCatching {
+                appContext.getSystemService(ConnectivityManager::class.java)
+                    ?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            scope.launch { flushPendingSends() }
+                        }
+                    })
+            }
+        }
         if (isFirebaseConfigured && auth.currentUser != null) {
             scope.launch { bootstrapSignedInUser() }
         }
@@ -786,6 +860,7 @@ class FirebaseKithRepository(
         notificationPrefs.ensureBaseline(user.uid)
         SnapNotificationScheduler.schedule(appContext)
         attachListeners(user.uid)
+        scope.launch { flushPendingSends() }
 
         val invitedByUid = allowDoc.getString("invitedByUid").orEmpty()
         val inviteCode = allowDoc.getString("inviteCode").orEmpty()
@@ -1122,7 +1197,8 @@ class FirebaseKithRepository(
         durationMs: Long,
         pipCorner: PipCorner,
         recipientFriendUids: List<String>,
-        groupId: String?
+        groupId: String?,
+        snapId: String?
     ): Result<SnapItem> = runCatching {
         check(isFirebaseConfigured) { "Firebase is not configured yet" }
         val user = (authState.value as? AuthState.Ready)?.user ?: error("Not signed in")
@@ -1181,7 +1257,8 @@ class FirebaseKithRepository(
             ).getOrThrow()
         }
 
-        val snapDoc = firestore.collection("snaps").document()
+        val snapDoc = snapId?.let { firestore.collection("snaps").document(it) }
+            ?: firestore.collection("snaps").document()
         val batch = firestore.batch()
         batch.set(
             snapDoc,
@@ -1454,6 +1531,72 @@ class FirebaseKithRepository(
                 }
         }
         return { registration.remove() }
+    }
+
+    override fun isNetworkAvailable(): Boolean {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    override fun isQueueableSendFailure(err: Throwable): Boolean =
+        err is java.io.IOException ||
+            err is FirebaseNetworkException ||
+            (err is FirebaseFirestoreException && err.code in listOf(
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+                FirebaseFirestoreException.Code.ABORTED,
+                FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+            )) ||
+            (err is DriveHttpException && (err.statusCode >= 500 || err.statusCode == 429))
+
+    override suspend fun enqueuePendingSend(send: PendingSend): Result<Unit> = runCatching {
+        check(outboxStore.save(send)) { "Could not save the snap to the outbox" }
+        if (isNetworkAvailable() && _authState.value is AuthState.Ready) {
+            scope.launch { flushPendingSends() }
+        }
+    }
+
+    override suspend fun flushPendingSends(): Result<Int> = outboxMutex.withLock {
+        runCatching {
+            if (!isNetworkAvailable() || _authState.value !is AuthState.Ready) return@runCatching 0
+            if (_friends.value.none { it.status == FriendStatus.ACTIVE }) {
+                // Bootstrap attaches listeners asynchronously; sending needs the
+                // active friend set. Wait briefly rather than dropping the queue.
+                withTimeoutOrNull(5_000L) {
+                    _friends.first { list -> list.any { it.status == FriendStatus.ACTIVE } }
+                }
+            }
+            var delivered = 0
+            for (send in outboxStore.loadAll()) {
+                val result = sendSnap(
+                    mediaType = send.mediaType,
+                    primaryBytes = send.primaryBytes,
+                    reactionBytes = send.reactionBytes,
+                    caption = send.caption,
+                    captionDesign = send.captionDesign,
+                    durationMs = send.durationMs,
+                    pipCorner = send.pipCorner,
+                    recipientFriendUids = send.recipientFriendUids,
+                    groupId = send.groupId,
+                    snapId = send.id
+                )
+                if (result.isSuccess) {
+                    outboxStore.delete(send.id)
+                    delivered += 1
+                } else {
+                    // Keep the item: a missing passphrase, expired Drive consent or
+                    // removed friend is recoverable, and silently deleting a queued
+                    // photo would be worse than retrying later.
+                    val err = result.exceptionOrNull()
+                    if (err != null) Diagnostics.recordCaughtError("outbox-retry", err)
+                    break
+                }
+            }
+            delivered
+        }
     }
 
     private fun maybeNotifyNewSnaps(uid: String) {
