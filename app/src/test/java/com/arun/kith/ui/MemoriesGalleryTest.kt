@@ -246,6 +246,7 @@ class MemoriesGalleryTest {
                     onCheckForUpdate = {},
                     onInstallUpdate = { _, _ -> },
                     onSignOut = {},
+                            onExportMemories = {},
                     tileStates = tileStates,
                     thumbnailLookup = { thumbs[it] },
                     decodedLookup = { id ->

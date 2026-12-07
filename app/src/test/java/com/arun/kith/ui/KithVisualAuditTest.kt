@@ -1246,6 +1246,7 @@ class KithVisualAuditTest {
                     onSetPaletteStyle = {},
                     onCheckForUpdate = {},
                     onInstallUpdate = { _, _ -> },
+                    onExportMemories = {},
                     onSignOut = {},
                     onSetHapticsEnabled = {}
                 )
@@ -1399,6 +1400,7 @@ class KithVisualAuditTest {
                     onSetHapticsEnabled = {},
                     onCheckForUpdate = {},
                     onInstallUpdate = { _, _ -> },
+                    onExportMemories = {},
                     onSignOut = {}
                 )
             }

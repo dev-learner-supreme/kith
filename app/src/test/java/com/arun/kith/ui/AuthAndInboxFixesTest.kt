@@ -31,6 +31,7 @@ import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.ui.screens.AuthGateScreen
 import com.arun.kith.ui.screens.InboxScreen
+import com.arun.kith.ui.screens.FriendRemovalDialog
 import com.arun.kith.ui.screens.MemoriesScreen
 import com.arun.kith.ui.MemoriesSegment
 import com.arun.kith.ui.theme.AppearanceMode
@@ -106,6 +107,50 @@ class AuthAndInboxFixesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Enter your invite code").assertIsDisplayed()
         assertThat(composeTestRule.onAllNodesWithText("Google sign-in failed").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun friendRemovalDialogRemovesOnlyOnConfirm() {
+        var removed = false
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                FriendRemovalDialog(
+                    friendName = "Ria",
+                    onRemove = { removed = true },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Remove Ria?").assertIsDisplayed()
+        assertThat(removed).isFalse()
+
+        composeTestRule.onNodeWithText("Remove").performClick()
+        composeTestRule.waitForIdle()
+        assertThat(removed).isTrue()
+    }
+
+    @Test
+    fun friendRemovalDialogCancelKeepsTheFriend() {
+        var removed = false
+        var dismissed = false
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.DARK, PaletteStyle.PASTEL_PURPLE) {
+                FriendRemovalDialog(
+                    friendName = "Ria",
+                    onRemove = { removed = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Cancel").performClick()
+        composeTestRule.waitForIdle()
+
+        assertThat(dismissed).isTrue()
+        assertThat(removed).isFalse()
     }
 
     @Test
@@ -201,6 +246,7 @@ class AuthAndInboxFixesTest {
                     onSetHapticsEnabled = {},
                     onCheckForUpdate = {},
                     onInstallUpdate = { _, _ -> },
+                    onExportMemories = {},
                     onSignOut = {}
                 )
             }
