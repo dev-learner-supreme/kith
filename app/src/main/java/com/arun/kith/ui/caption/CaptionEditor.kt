@@ -2,9 +2,12 @@ package com.arun.kith.ui.caption
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +89,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -208,7 +212,6 @@ fun CaptionLayer(
         val parentWidthPx = constraints.maxWidth.toFloat()
         val parentHeightPx = constraints.maxHeight.toFloat()
         val maxCaptionWidth = maxWidth * 0.86f
-        var layerSize by remember { mutableStateOf(IntSize.Zero) }
 
         // While a gesture is in flight the caption is drawn from this local copy
         // at frame rate. Only the final value is handed back to the screen, so a
@@ -256,20 +259,27 @@ fun CaptionLayer(
             modifier = Modifier
                 .widthIn(max = maxCaptionWidth)
                 .heightIn(min = 48.dp)
-                .onSizeChanged { layerSize = it }
-                .offset {
-                    val scaledWidth = layerSize.width * rendered.scale
-                    val scaledHeight = layerSize.height * rendered.scale
-                    val maxOffsetX = (parentWidthPx - scaledWidth).coerceAtLeast(0f)
-                    val maxOffsetY = (parentHeightPx - scaledHeight).coerceAtLeast(0f)
-                    IntOffset(
-                        x = (rendered.x * parentWidthPx - scaledWidth / 2f)
-                            .coerceIn(0f, maxOffsetX)
-                            .roundToInt(),
-                        y = (rendered.y * parentHeightPx - scaledHeight / 2f)
-                            .coerceIn(0f, maxOffsetY)
-                            .roundToInt()
-                    )
+                .layout { measurable, layerConstraints ->
+                    val placeable = measurable.measure(layerConstraints)
+                    val w = placeable.width.toFloat()
+                    val h = placeable.height.toFloat()
+                    val halfVisualW = (w * rendered.scale) / 2f
+                    val halfVisualH = (h * rendered.scale) / 2f
+                    val centerX = if (halfVisualW * 2f >= parentWidthPx) {
+                        parentWidthPx / 2f
+                    } else {
+                        (rendered.x * parentWidthPx).coerceIn(halfVisualW, parentWidthPx - halfVisualW)
+                    }
+                    val centerY = if (halfVisualH * 2f >= parentHeightPx) {
+                        parentHeightPx / 2f
+                    } else {
+                        (rendered.y * parentHeightPx).coerceIn(halfVisualH, parentHeightPx - halfVisualH)
+                    }
+                    val xPx = (centerX - w / 2f).roundToInt()
+                    val yPx = (centerY - h / 2f).roundToInt()
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(xPx, yPx)
+                    }
                 }
                 .graphicsLayer {
                     scaleX = rendered.scale
@@ -371,8 +381,16 @@ private fun CaptionContent(
         if (!editing) hasFocused = false
     }
 
+    fun finishEditing() {
+        hasFocused = false
+        keyboardController?.hide()
+        onDone()
+    }
+
     Column(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier
+            .animateContentSize(animationSpec = KithMotion.page())
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (editing) {
@@ -380,7 +398,7 @@ private fun CaptionContent(
                 value = caption,
                 onValueChange = onCaptionChange,
                 modifier = Modifier
-                    .widthIn(min = 140.dp)
+                    .widthIn(min = 160.dp)
                     .then(
                         if (focusRequester != null) {
                             Modifier.focusRequester(focusRequester)
@@ -392,7 +410,7 @@ private fun CaptionContent(
                         if (state.isFocused) {
                             hasFocused = true
                         } else if (hasFocused) {
-                            onDone()
+                            finishEditing()
                         }
                     },
                 textStyle = captionTextStyle(
@@ -401,16 +419,13 @@ private fun CaptionContent(
                     color = textColor
                 ),
                 cursorBrush = SolidColor(textColor),
-                maxLines = 4,
+                maxLines = MAX_CAPTION_LINES,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = {
-                        keyboardController?.hide()
-                        onDone()
-                    }
+                    onDone = { finishEditing() }
                 ),
                 decorationBox = { innerTextField ->
                     if (caption.isEmpty()) {
@@ -441,19 +456,18 @@ private fun CaptionContent(
                 CaptionText(
                     text = caption,
                     design = design,
-                    maxLines = 3
+                    maxLines = MAX_CAPTION_LINES
                 )
             }
         }
 
         AnimatedVisibility(
             visible = editing,
-            enter = expandVertically(animationSpec = KithMotion.spatial()),
-            exit = shrinkVertically(animationSpec = KithMotion.spatial())
+            enter = expandVertically(animationSpec = KithMotion.page()) + fadeIn(KithMotion.effects()),
+            exit = shrinkVertically(animationSpec = KithMotion.page()) + fadeOut(KithMotion.effects())
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -461,26 +475,34 @@ private fun CaptionContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = chromeColor.copy(alpha = 0.72f)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onRequestStyle) {
-                        Text("Style", color = chromeColor)
-                    }
-                    TextButton(onClick = {
+                Spacer(modifier = Modifier.width(4.dp))
+                TextButton(
+                    onClick = {
+                        hasFocused = false
                         keyboardController?.hide()
-                        onDone()
-                    }) {
-                        Text("Done", color = chromeColor)
-                    }
+                        onRequestStyle()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Style", color = chromeColor)
+                }
+                TextButton(
+                    onClick = { finishEditing() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Done", color = chromeColor)
                 }
             }
         }
     }
 }
 
+private const val MAX_CAPTION_LINES = 4
+
 /**
  * Draws the caption twice when glow is on: a wide halo underneath and the crisp
- * text on top. One text shadow alone is too faint at phone size. Both layers get
- * the same width and alignment, otherwise the halo falls back to left alignment.
+ * text on top. The halo uses `matchParentSize` so the Box shrink-wraps to the
+ * foreground text without forcing `fillMaxWidth` while keeping identical width.
  */
 @Composable
 private fun CaptionText(
@@ -493,7 +515,7 @@ private fun CaptionText(
     val textColor = Color(design.colorArgb)
     val style = captionTextStyle(design, textColor, color = textColor)
     if (design.glow) {
-        Box(modifier) {
+        Box(modifier = modifier, propagateMinConstraints = true) {
             Text(
                 text = text,
                 style = style.copy(
@@ -505,15 +527,16 @@ private fun CaptionText(
                     )
                 ),
                 maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = textAlign,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.matchParentSize()
             )
             Text(
                 text = text,
                 style = style,
                 maxLines = maxLines,
-                textAlign = textAlign,
-                modifier = Modifier.fillMaxWidth()
+                overflow = TextOverflow.Ellipsis,
+                textAlign = textAlign
             )
         }
     } else {
@@ -521,6 +544,7 @@ private fun CaptionText(
             text = text,
             style = style,
             maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             textAlign = textAlign,
             modifier = modifier
         )
