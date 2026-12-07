@@ -23,12 +23,15 @@ service cloud.firestore {
       return value == null || validText(value, maxChars);
     }
 
+    // The first builds used four characters (for example KITH-UHEN); newer
+    // clients use six. Accept the full allocator range so existing accounts
+    // keep working while new codes stay long.
     function validFriendCode(value) {
-      return value is string && value.matches('^KITH-[A-HJ-NP-Z2-9]{6}$');
+      return value is string && value.matches('^KITH-[A-HJ-NP-Z2-9]{4,12}$');
     }
 
     function validInviteCode(value) {
-      return value is string && value.matches('^JOIN-[A-HJ-NP-Z2-9]{6}$');
+      return value is string && value.matches('^JOIN-[A-HJ-NP-Z2-9]{4,12}$');
     }
 
     function validUid(value) {

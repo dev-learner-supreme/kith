@@ -31,6 +31,8 @@ FRIEND_CODE = "KITH-ABC234"
 BASE_MS = 4102444800000  # 2100-01-01
 TEST_TIME = "2026-09-19T00:00:00Z"
 INVITE_CODE = "JOIN-ABC234"
+LEGACY_FRIEND_CODE = "KITH-UHEN"
+LEGACY_INVITE_CODE = "JOIN-4UU5"
 
 
 def auth(user):
@@ -267,6 +269,17 @@ def build_cases():
         case("allowlist: join for a different email denied", "create",
              "allowlist/bob@example.com", "DENY", user=ALICE, data=join_data,
              mocks=[exists_mock(invite_path, True), invite_unused, invite_used_after]),
+        case("allowlist: legacy four-character invite join allowed", "create",
+             "allowlist/bob@example.com", "ALLOW", user=BOB,
+             data={**join_data, "inviteCode": LEGACY_INVITE_CODE},
+             mocks=[
+                 exists_mock(f"{DB}/invites/{LEGACY_INVITE_CODE}", True),
+                 get_mock(f"{DB}/invites/{LEGACY_INVITE_CODE}", {
+                     "createdByUid": "uid_alice", "used": False}),
+                 get_after_mock(f"{DB}/invites/{LEGACY_INVITE_CODE}", {
+                     "createdByUid": "uid_alice", "used": True,
+                     "usedByUid": "uid_bob"}),
+             ]),
     ]
 
     # Users: direct reads only, own record, immutable friend code.
@@ -298,6 +311,12 @@ def build_cases():
              user=ALICE, existing={**user_existing, "driveConnected": True},
              data={**user_existing, "driveConnected": True, "driveFolderId": "folder-1"},
              mocks=alice_ok),
+        case("users: legacy four-character friend code allowed", "update",
+             "users/uid_alice", "ALLOW", user=ALICE,
+             existing={**user_existing, "friendCode": LEGACY_FRIEND_CODE},
+             data={**user_existing, "friendCode": LEGACY_FRIEND_CODE,
+                   "displayName": "Alice B"},
+             mocks=alice_ok),
     ]
 
     # Friend codes: owned by the uid inside the document.
@@ -313,6 +332,10 @@ def build_cases():
         case("friendCodes: overwrite other user's code denied", "update",
              f"friendCodes/{FRIEND_CODE}", "DENY", user=ALICE,
              existing={**code_data, "uid": "uid_bob"}, data=code_data, mocks=alice_ok),
+        case("friendCodes: legacy four-character code update allowed", "update",
+             f"friendCodes/{LEGACY_FRIEND_CODE}", "ALLOW", user=ALICE,
+             existing=code_data, data={**code_data, "displayName": "Alice B"},
+             mocks=alice_ok),
     ]
 
     # Friends: status changes still need both sides or a redeemed invite.
