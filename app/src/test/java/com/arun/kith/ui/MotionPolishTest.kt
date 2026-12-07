@@ -70,6 +70,30 @@ class MotionPolishTest {
     }
 
     @Test
+    fun authReadyStateShowsLoadingInsteadOfFlickeringTheSignInCard() {
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                AuthGateScreen(
+                    authState = AuthState.Ready(
+                        KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+                    ),
+                    isFirebaseConfigured = true,
+                    statusMessage = null,
+                    onGoogleIdToken = {},
+                    onRedeemInviteCode = {},
+                    onRetry = {},
+                    onSignOut = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Checking your invite").assertIsDisplayed()
+        composeRule.onNodeWithText("Welcome to Kith").assertDoesNotExist()
+        composeRule.onNodeWithText("Continue with Google").assertDoesNotExist()
+    }
+
+    @Test
     fun authLoadingCardIsCenteredAndDoesNotStackSignIn() {
         composeRule.setContent {
             KithTheme(AppearanceMode.DARK) {

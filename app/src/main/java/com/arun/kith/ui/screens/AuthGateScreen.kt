@@ -170,7 +170,7 @@ fun AuthGateScreen(
                                     onRetry = onRetry,
                                     onSignOut = onSignOut
                                 )
-                                AuthState.SignedOut, is AuthState.Ready -> SignInContent(
+                                AuthState.SignedOut -> SignInContent(
                                     isFirebaseConfigured = isFirebaseConfigured,
                                     context = context,
                                     resources = resources,
@@ -178,6 +178,10 @@ fun AuthGateScreen(
                                     onGoogleIdToken = onGoogleIdToken,
                                     onError = { localError = it }
                                 )
+                                // Ready means the root is already crossfading to the
+                                // app. Keep the loading card instead of flashing the
+                                // sign-in button during that transition.
+                                is AuthState.Ready -> LoadingContent()
                             }
 
                             AnimatedVisibility(
