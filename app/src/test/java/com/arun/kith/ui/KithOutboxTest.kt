@@ -40,7 +40,8 @@ class KithOutboxTest {
     @Test
     fun offlineSendIsQueuedAndFlushedWhenNetworkReturns() = runTest {
         val repo = repository()
-        repo.setFriendPassphrase("uid_dev", listOf("unit", "test", "fixture").joinToString("-"))
+        val fixturePassphrase = java.util.UUID.randomUUID().toString()
+        repo.setFriendPassphrase("uid_dev", fixturePassphrase)
         repo.networkAvailable = false
         val viewModel = KithViewModel(repository = repo)
         val before = repo.snaps.value.size
