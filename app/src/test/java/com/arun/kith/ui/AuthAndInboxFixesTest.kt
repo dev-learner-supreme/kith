@@ -1,5 +1,8 @@
 package com.arun.kith.ui
 
+import android.app.Application
+import android.content.ComponentName
+import android.content.pm.ActivityInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +20,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.arun.kith.KithRoot
+import com.arun.kith.MainActivity
+import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.SnapDecodeResult
@@ -273,6 +280,51 @@ class AuthAndInboxFixesTest {
         composeTestRule.onAllNodesWithText("Dual").assertCountEquals(1)
         composeTestRule.onAllNodesWithText("Photo").assertCountEquals(1)
         composeTestRule.onAllNodesWithText("2.8s").assertCountEquals(1)
+    }
+
+    @Test
+    fun clearInboxDismissesEveryUnopenedSnap() {
+        val repo = InMemoryKithRepository(seedSampleData = true)
+        composeTestRule.setContent {
+            KithRoot(
+                repository = repo,
+                forcedAppearanceMode = AppearanceMode.LIGHT
+            )
+        }
+        composeTestRule.onNodeWithText("Inbox").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Clear").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        assertThat(repo.snaps.value.filter { it.senderUid != "uid_me" }.all { it.viewedByMe }).isTrue()
+    }
+
+    @Test
+    fun notificationOpenRequestSelectsTheInbox() {
+        val repo = InMemoryKithRepository(seedSampleData = true)
+        composeTestRule.setContent {
+            KithRoot(
+                repository = repo,
+                forcedAppearanceMode = AppearanceMode.LIGHT,
+                openInboxRequest = 1
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText(
+            "Moments shared directly with you or your groups. No chat threads."
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun mainActivityUsesSingleTopForNotificationTaps() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val info = context.packageManager.getActivityInfo(
+            ComponentName(context, MainActivity::class.java),
+            0
+        )
+        assertThat(info.launchMode).isEqualTo(ActivityInfo.LAUNCH_SINGLE_TOP)
     }
 
     @Test

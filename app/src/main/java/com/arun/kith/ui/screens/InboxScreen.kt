@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,7 +91,9 @@ fun InboxScreen(
     onRetryDecrypt: (String) -> Unit,
     onSnapBack: (friendUid: String, preloadedCaption: String?) -> Unit,
     onSetReaction: (snapId: String, badge: String?) -> Unit,
-    onFindFriends: () -> Unit = {}
+    onFindFriends: () -> Unit = {},
+    onOpenCamera: () -> Unit = {},
+    onClearInbox: () -> Unit = {}
 ) {
     // The inbox is a queue of unopened snaps. Once a snap is viewed it moves out
     // of the inbox and stays available in Memories.
@@ -103,10 +106,21 @@ fun InboxScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = "Inbox",
-            style = MaterialTheme.typography.headlineSmall
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Inbox",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f)
+            )
+            if (incomingSnaps.isNotEmpty()) {
+                TextButton(onClick = onClearInbox) {
+                    Text("Clear")
+                }
+            }
+        }
         Text(
             text = "Moments shared directly with you or your groups. No chat threads.",
             style = MaterialTheme.typography.bodyMedium,

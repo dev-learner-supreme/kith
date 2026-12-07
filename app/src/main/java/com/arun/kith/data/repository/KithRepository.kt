@@ -128,7 +128,10 @@ interface KithRepository {
 
     fun hasCachedSnap(snapId: String): Boolean = false
 
-    suspend fun markSnapViewed(snapId: String)
+    /** One-shot inbox fetch used when a notification opens the app. */
+    suspend fun refreshIncomingSnaps() = Unit
+
+    suspend fun markSnapViewed(snapId: String): Result<Unit>
     suspend fun setReaction(snapId: String, reactionId: String?)
 }
 
@@ -601,7 +604,7 @@ class InMemoryKithRepository(
 
     override fun hasCachedSnap(snapId: String): Boolean = true
 
-    override suspend fun markSnapViewed(snapId: String) {
+    override suspend fun markSnapViewed(snapId: String): Result<Unit> = runCatching {
         _snaps.update { list ->
             list.map { if (it.id == snapId) it.copy(viewedByMe = true) else it }
         }
@@ -1410,17 +1413,19 @@ class FirebaseKithRepository(
         )
     }
 
-    override suspend fun markSnapViewed(snapId: String) {
-        if (!isFirebaseConfigured) return
-        val uid = auth.currentUser?.uid ?: return
-        if (viewedSnapIds.add(snapId)) {
-            mergeAndRecomputeSnaps(uid)
-        }
-        runCatching {
-            firestore.collection("snaps").document(snapId)
-                .collection("keys").document(uid)
-                .update("viewedAtEpochMs", System.currentTimeMillis())
-                .await()
+    override suspend fun markSnapViewed(snapId: String): Result<Unit> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured" }
+        val uid = auth.currentUser?.uid ?: error("Not signed in")
+        // Write first: if this fails (offline, denied), the snap must stay in the
+        // inbox instead of disappearing locally and returning after a restart.
+        firestore.collection("snaps").document(snapId)
+            .collection("keys").document(uid)
+            .update("viewedAtEpochMs", System.currentTimeMillis())
+            .await()
+        viewedSnapIds.add(snapId)
+        mergeAndRecomputeSnaps(uid)
+        rawIncomingSnaps.firstOrNull { it.id == snapId }?.let { snap ->
+            notificationPrefs.markSeen(uid, snap.createdAtEpochMs)
         }
     }
 
@@ -1596,6 +1601,24 @@ class FirebaseKithRepository(
                 }
             }
             delivered
+        }
+    }
+
+    override suspend fun refreshIncomingSnaps() = withContext(Dispatchers.IO) {
+        if (!isFirebaseConfigured) return@withContext
+        if (_authState.value !is AuthState.Ready) return@withContext
+        val uid = auth.currentUser?.uid ?: return@withContext
+        if (listeningUid == null) attachListeners(uid)
+        runCatching {
+            val snapshot = firestore.collection("snaps")
+                .whereArrayContains("recipientUids", uid)
+                .get()
+                .await()
+            rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+            mergeAndRecomputeSnaps(uid)
+            syncIncomingViewedState(uid, rawIncomingSnaps)
+        }.onFailure { err ->
+            Diagnostics.recordCaughtError("inbox-refresh", err)
         }
     }
 

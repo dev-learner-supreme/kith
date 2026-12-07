@@ -347,8 +347,39 @@ class KithViewModel(
         }
     }
 
+    fun refreshInbox() {
+        viewModelScope.launch { repository.refreshIncomingSnaps() }
+    }
+
     fun retrySync() {
         repository.retrySync()
+    }
+
+    fun dismissSnap(snapId: String) {
+        viewModelScope.launch {
+            repository.markSnapViewed(snapId).onFailure { err ->
+                Diagnostics.recordCaughtError("dismiss", err)
+                _uiState.update { it.copy(statusMessage = err.message ?: "Could not dismiss snap") }
+            }
+        }
+    }
+
+    fun clearInbox() {
+        viewModelScope.launch {
+            val user = (repository.authState.value as? AuthState.Ready)?.user ?: return@launch
+            val ids = snaps.value
+                .filter { it.senderUid != user.uid && !it.viewedByMe }
+                .map { it.id }
+            var failure: Throwable? = null
+            for (id in ids) {
+                repository.markSnapViewed(id).onFailure { failure = it }
+            }
+            _uiState.update {
+                it.copy(
+                    statusMessage = failure?.message ?: if (ids.isEmpty()) null else "Inbox cleared"
+                )
+            }
+        }
     }
 
     fun openSnapViewer(snapId: String?) {
