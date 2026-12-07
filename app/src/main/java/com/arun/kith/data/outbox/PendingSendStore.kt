@@ -14,7 +14,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * A send that could not reach Firestore/Drive yet. The media stays encrypted at
@@ -156,7 +155,11 @@ internal object AndroidOutboxKey {
 }
 
 /** Test-only key provider; keeps the store testable without Android Keystore. */
-internal fun testOutboxKey(): SecretKey = SecretKeySpec(ByteArray(32) { 7 }, "AES")
+private val testOutboxSecretKey: SecretKey by lazy {
+    KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+}
+
+internal fun testOutboxKey(): SecretKey = testOutboxSecretKey
 
 @Suppress("unused")
 private fun contextOutboxStore(context: Context): PendingSendStore =
