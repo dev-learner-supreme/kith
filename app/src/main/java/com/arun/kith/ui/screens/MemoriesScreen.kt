@@ -110,6 +110,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
+import com.arun.kith.data.invite.InviteQr
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -1188,6 +1190,9 @@ private fun ManageFriendsSheet(
     }
     var codeInput by remember { mutableStateOf("") }
     var copiedInvite by remember(generatedInviteCode) { mutableStateOf(false) }
+    val inviteQr = remember(generatedInviteCode) {
+        generatedInviteCode?.takeIf { it.isNotBlank() }?.let { InviteQr.bitmap(it) }
+    }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1245,6 +1250,21 @@ private fun ManageFriendsSheet(
                         enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
                         exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
                     ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                        inviteQr?.let { qr ->
+                            Image(
+                                bitmap = qr.asImageBitmap(),
+                                contentDescription = "Invite QR code",
+                                modifier = Modifier
+                                    .size(180.dp)
+                                    .background(Color.White)
+                                    .padding(8.dp)
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
@@ -1262,12 +1282,28 @@ private fun ManageFriendsSheet(
                             Button(
                                 onClick = {
                                     val codeText = generatedInviteCode.orEmpty()
+                                    val shareText =
+                                        "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
+                                    val qr = inviteQr
                                     val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
-                                        )
+                                        if (qr != null) {
+                                            val dir = java.io.File(context.cacheDir, "invite-cards").apply { mkdirs() }
+                                            val file = java.io.File(dir, "$codeText.png")
+                                            file.outputStream().use { out ->
+                                                qr.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, out)
+                                            }
+                                            val uri = FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file
+                                            )
+                                            type = "image/png"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        } else {
+                                            type = "text/plain"
+                                        }
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
                                     }
                                     context.startActivity(Intent.createChooser(send, "Share invite"))
                                 },
@@ -1275,6 +1311,7 @@ private fun ManageFriendsSheet(
                             ) {
                                 Text("Share")
                             }
+                        }
                         }
                     }
                 }
