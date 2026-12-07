@@ -155,8 +155,11 @@ internal object AndroidOutboxKey {
 }
 
 /** Test-only key provider; keeps the store testable without Android Keystore. */
-internal fun testOutboxKey(): SecretKey =
+private val testOutboxSecretKey: SecretKey by lazy {
     KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+}
+
+internal fun testOutboxKey(): SecretKey = testOutboxSecretKey
 
 @Suppress("unused")
 private fun contextOutboxStore(context: Context): PendingSendStore =
