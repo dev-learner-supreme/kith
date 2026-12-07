@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.util.Log
 import com.arun.kith.crypto.AndroidKeystoreFriendVault
 import com.arun.kith.crypto.FriendPassphraseVault
 import com.arun.kith.crypto.InMemoryFriendVault
@@ -38,7 +39,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,10 +63,12 @@ interface KithRepository {
     val snaps: StateFlow<List<SnapItem>>
     val friendMemories: StateFlow<List<MemoryBubble>>
     val groupMemories: StateFlow<List<MemoryBubble>>
+    val syncHealth: StateFlow<SyncHealth>
     val isFirebaseConfigured: Boolean
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<Unit>
     suspend fun retryBootstrap()
+    fun retrySync()
     suspend fun signOut()
     suspend fun createAppInviteCode(): Result<String>
     suspend fun redeemAppInviteCode(inviteCode: String): Result<Unit>
@@ -137,6 +139,11 @@ class InMemoryKithRepository(
 
     private val _groupMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
     override val groupMemories: StateFlow<List<MemoryBubble>> = _groupMemories.asStateFlow()
+
+    private val _syncHealth = MutableStateFlow(SyncHealth())
+    override val syncHealth: StateFlow<SyncHealth> = _syncHealth.asStateFlow()
+
+    override fun retrySync() {}
 
     private val issuedInvites = mutableSetOf("JOIN-DEMO")
     private val inviteMutex = Mutex()
@@ -610,12 +617,22 @@ class FirebaseKithRepository(
     private val auth by lazy { FirebaseAuth.getInstance() }
     private val firestore by lazy { FirebaseFirestore.getInstance() }
     private var cachedDriveToken: String? = null
-    private val registrations = mutableListOf<ListenerRegistration>()
+    @Volatile
+    private var listeningUid: String? = null
 
     private var rawIncomingSnaps: List<SnapItem> = emptyList()
     private var rawOutgoingSnaps: List<SnapItem> = emptyList()
     private val viewedSnapIds = ConcurrentHashMap.newKeySet<String>()
     private val checkedKeyReadSnapIds = ConcurrentHashMap.newKeySet<String>()
+    private val reportedKeyReadCodes = ConcurrentHashMap.newKeySet<String>()
+
+    private val listenerManager = ListenerSessionManager(
+        scope = scope,
+        onWarn = { tag, msg, err -> runCatching { Log.w(tag, msg, err) } },
+        onBreadcrumb = { event -> Diagnostics.breadcrumb(event) },
+        onRecordError = { tag, err, extra -> Diagnostics.recordCaughtError(tag, err, extra) },
+        attachStream = ::attachManagedStream
+    )
 
     private val _authState = MutableStateFlow<AuthState>(
         if (isFirebaseConfigured && auth.currentUser != null) AuthState.Loading else AuthState.SignedOut
@@ -636,6 +653,15 @@ class FirebaseKithRepository(
 
     private val _groupMemories = MutableStateFlow<List<MemoryBubble>>(emptyList())
     override val groupMemories: StateFlow<List<MemoryBubble>> = _groupMemories.asStateFlow()
+
+    override val syncHealth: StateFlow<SyncHealth> = listenerManager.syncHealth
+
+    override fun retrySync() {
+        if (!isFirebaseConfigured) return
+        if (listeningUid != null) {
+            listenerManager.retryAllDegraded()
+        }
+    }
 
     init {
         if (isFirebaseConfigured && auth.currentUser != null) {
@@ -758,6 +784,7 @@ class FirebaseKithRepository(
         rawOutgoingSnaps = emptyList()
         viewedSnapIds.clear()
         checkedKeyReadSnapIds.clear()
+        reportedKeyReadCodes.clear()
         if (isFirebaseConfigured) {
             auth.signOut()
         }
@@ -1265,62 +1292,94 @@ class FirebaseKithRepository(
 
     private fun attachListeners(uid: String) {
         detachListeners()
+        listeningUid = uid
+        listenerManager.start(ListenerStream.entries)
+    }
 
-        registrations += firestore.collection("users").document(uid)
-            .collection("friends")
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot == null) return@addSnapshotListener
-                _friends.value = snapshot.documents.mapNotNull { doc ->
-                    val fUid = doc.getString("uid") ?: doc.id
-                    val status = runCatching {
-                        FriendStatus.valueOf(doc.getString("status") ?: FriendStatus.ACTIVE.name)
-                    }.getOrDefault(FriendStatus.ACTIVE)
-                    Friend(
-                        uid = fUid,
-                        displayName = doc.getString("displayName") ?: "Friend",
-                        email = doc.getString("email").orEmpty(),
-                        friendCode = doc.getString("friendCode").orEmpty(),
-                        status = status,
-                        hasPassphraseConfigured = vault.hasPassphrase(fUid)
-                    )
+    private fun attachManagedStream(
+        stream: ListenerStream,
+        onEvent: () -> Unit,
+        onError: (Throwable) -> Unit
+    ): () -> Unit {
+        val uid = listeningUid ?: return {}
+        val registration = when (stream) {
+            ListenerStream.FRIENDS -> firestore.collection("users").document(uid)
+                .collection("friends")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        onError(error)
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    _friends.value = snapshot.documents.mapNotNull { doc ->
+                        val fUid = doc.getString("uid") ?: doc.id
+                        val status = runCatching {
+                            FriendStatus.valueOf(doc.getString("status") ?: FriendStatus.ACTIVE.name)
+                        }.getOrDefault(FriendStatus.ACTIVE)
+                        Friend(
+                            uid = fUid,
+                            displayName = doc.getString("displayName") ?: "Friend",
+                            email = doc.getString("email").orEmpty(),
+                            friendCode = doc.getString("friendCode").orEmpty(),
+                            status = status,
+                            hasPassphraseConfigured = vault.hasPassphrase(fUid)
+                        )
+                    }
+                    recomputeMemories(uid)
+                    onEvent()
                 }
-                recomputeMemories(uid)
-            }
 
-        registrations += firestore.collection("groups")
-            .whereArrayContains("memberUids", uid)
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot == null) return@addSnapshotListener
-                _groups.value = snapshot.documents.map { doc ->
-                    @Suppress("UNCHECKED_CAST")
-                    val members = (doc.get("memberUids") as? List<String>).orEmpty()
-                    FriendGroup(
-                        id = doc.id,
-                        name = doc.getString("name") ?: "Group",
-                        memberUids = members,
-                        createdByUid = doc.getString("createdByUid").orEmpty(),
-                        createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: 0L
-                    )
+            ListenerStream.GROUPS -> firestore.collection("groups")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        onError(error)
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    _groups.value = snapshot.documents.map { doc ->
+                        @Suppress("UNCHECKED_CAST")
+                        val members = (doc.get("memberUids") as? List<String>).orEmpty()
+                        FriendGroup(
+                            id = doc.id,
+                            name = doc.getString("name") ?: "Group",
+                            memberUids = members,
+                            createdByUid = doc.getString("createdByUid").orEmpty(),
+                            createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: 0L
+                        )
+                    }
+                    recomputeMemories(uid)
+                    onEvent()
                 }
-                recomputeMemories(uid)
-            }
 
-        registrations += firestore.collection("snaps")
-            .whereArrayContains("recipientUids", uid)
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot == null) return@addSnapshotListener
-                rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
-                mergeAndRecomputeSnaps(uid)
-                syncIncomingViewedState(uid, rawIncomingSnaps)
-            }
+            ListenerStream.SNAPS_INCOMING -> firestore.collection("snaps")
+                .whereArrayContains("recipientUids", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        onError(error)
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+                    mergeAndRecomputeSnaps(uid)
+                    syncIncomingViewedState(uid, rawIncomingSnaps)
+                    onEvent()
+                }
 
-        registrations += firestore.collection("snaps")
-            .whereEqualTo("senderUid", uid)
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot == null) return@addSnapshotListener
-                rawOutgoingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
-                mergeAndRecomputeSnaps(uid)
-            }
+            ListenerStream.SNAPS_OUTGOING -> firestore.collection("snaps")
+                .whereEqualTo("senderUid", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        onError(error)
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null) return@addSnapshotListener
+                    rawOutgoingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+                    mergeAndRecomputeSnaps(uid)
+                    onEvent()
+                }
+        }
+        return { registration.remove() }
     }
 
     private fun parseSnapDoc(doc: com.google.firebase.firestore.DocumentSnapshot): SnapItem? {
@@ -1376,8 +1435,20 @@ class FirebaseKithRepository(
                         .collection("keys").document(uid)
                         .get().await()
                         .getLong("viewedAtEpochMs")
-                }.getOrElse {
+                }.getOrElse { err ->
                     checkedKeyReadSnapIds.remove(snap.id)
+                    val code = ListenerRetryPolicy.errorCodeName(err)
+                    runCatching {
+                        Log.w("KithSync", "syncIncomingViewedState failed snap=${snap.id} code=$code", err)
+                    }
+                    Diagnostics.breadcrumb("key-read-err:$code")
+                    if (reportedKeyReadCodes.add(code)) {
+                        Diagnostics.recordCaughtError(
+                            "snap-viewed-sync",
+                            err,
+                            mapOf("code" to code, "snapId" to snap.id)
+                        )
+                    }
                     return@launch
                 }
                 if (viewedAt != null && viewedSnapIds.add(snap.id)) {
@@ -1411,8 +1482,8 @@ class FirebaseKithRepository(
     }
 
     private fun detachListeners() {
-        registrations.forEach { it.remove() }
-        registrations.clear()
+        listeningUid = null
+        listenerManager.stop()
     }
 
     private fun cacheDecryptedSnap(snapId: String, bundleBytes: ByteArray) {
