@@ -107,6 +107,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1032,8 +1033,28 @@ private fun MemoryGalleryViewerDialog(
                 ) {
                     val activeSnap = snaps[pagerState.currentPage.coerceIn(0, snaps.lastIndex)]
                     val activeReaction = KithReactions.displaySymbol(activeSnap.reactionBadge)
+                    // Light or very tall images used to sit under this header and hide
+                    // the white text. A dark fade above the row keeps the sender, date,
+                    // counter and close button readable on any image.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer-header-scrim")
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.80f),
+                                        Color.Black.copy(alpha = 0.50f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer-header"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1046,7 +1067,7 @@ private fun MemoryGalleryViewerDialog(
                             Text(
                                 text = "${KithDomainRules.formatHumanDate(activeSnap.createdAtEpochMs)}  •  ${pagerState.currentPage + 1}/${snaps.size}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color.White.copy(alpha = 0.86f)
                             )
                         }
                         if (activeReaction != null) {
@@ -1065,6 +1086,7 @@ private fun MemoryGalleryViewerDialog(
                         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close")
                         }
+                    }
                     }
                 }
             }
