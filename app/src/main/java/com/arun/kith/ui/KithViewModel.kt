@@ -99,6 +99,8 @@ data class KithUiState(
     val activeSnapViewerId: String? = null,
     val activeSnapDecode: SnapDecodeResult? = null,
     val isDecodingSnap: Boolean = false,
+    val seenByNames: List<String> = emptyList(),
+    val seenByLoaded: Boolean = false,
     val generatedInviteCode: String? = null,
     val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
     val paletteStyle: PaletteStyle = PaletteStyle.PASTEL_PURPLE,
@@ -387,7 +389,9 @@ class KithViewModel(
             it.copy(
                 activeSnapViewerId = snapId,
                 activeSnapDecode = null,
-                isDecodingSnap = snapId != null
+                isDecodingSnap = snapId != null,
+                seenByNames = emptyList(),
+                seenByLoaded = snapId == null
             )
         }
         if (snapId != null) {
@@ -395,6 +399,26 @@ class KithViewModel(
                 repository.markSnapViewed(snapId)
                 val snap = snaps.value.firstOrNull { it.id == snapId }
                 if (snap != null) {
+                    val me = (authState.value as? AuthState.Ready)?.user?.uid
+                    if (me != null && snap.senderUid == me) {
+                        viewModelScope.launch {
+                            repository.loadSeenReceipts(snapId).onSuccess { receipts ->
+                                val names = receipts.map { receipt ->
+                                    friends.value.firstOrNull { it.uid == receipt.uid }?.displayName
+                                        ?: "A friend"
+                                }.distinct()
+                                if (_uiState.value.activeSnapViewerId == snapId) {
+                                    _uiState.update {
+                                        it.copy(seenByNames = names, seenByLoaded = true)
+                                    }
+                                }
+                            }.onFailure {
+                                if (_uiState.value.activeSnapViewerId == snapId) {
+                                    _uiState.update { it.copy(seenByLoaded = true) }
+                                }
+                            }
+                        }
+                    }
                     val decoded = repository.loadSnapMedia(snap)
                     if (decoded is SnapDecodeResult.Error) {
                         Diagnostics.recordCaughtError(

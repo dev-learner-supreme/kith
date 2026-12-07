@@ -160,6 +160,41 @@ class ReactionAndReplyTest {
     }
 
     @Test
+    fun senderSeesWhoOpenedTheSnap() {
+        val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+        val snap = SnapItem(
+            id = "snap_seen",
+            senderUid = "uid_me",
+            senderName = "Arun",
+            recipientUids = listOf("uid_ria"),
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            createdAtEpochMs = 1_700_000_000_000L,
+            viewedByMe = true
+        )
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                InboxScreen(
+                    currentUser = me,
+                    snaps = listOf(snap),
+                    activeSnapId = snap.id,
+                    activeSnapDecode = SnapDecodeResult.Error("Preview"),
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = { _, _ -> },
+                    onSetReaction = { _, _ -> },
+                    seenByNames = listOf("Ria"),
+                    seenByLoaded = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Seen by Ria").assertIsDisplayed()
+    }
+
+    @Test
     fun senderSeesPerRecipientDigestAndLegacyFallback() {
         val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
         val snap = SnapItem(

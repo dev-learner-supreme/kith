@@ -435,6 +435,32 @@ def build_cases():
                  f"{DB}/snaps/s1", {"senderUid": "uid_carol", "recipientUids": ["uid_bob"]})]),
     ]
 
+    # Seen receipts: recipient writes own entry, sender reads.
+    parent_snap_mock = get_mock(f"{DB}/snaps/s1", {
+        "senderUid": "uid_alice", "recipientUids": ["uid_bob"]
+    })
+    receipt = {
+        "snapId": "s1", "uid": "uid_bob", "senderUid": "uid_alice",
+        "seenAtEpochMs": 1700000000000,
+    }
+    cases += [
+        case("seen: recipient own receipt allowed", "create", "seenReceipts/s1_uid_bob",
+             "ALLOW", user=BOB, data=receipt, mocks=bob_ok + [parent_snap_mock]),
+        case("seen: sender writes a receipt denied", "create", "seenReceipts/s1_uid_alice",
+             "DENY", user=ALICE, data={**receipt, "uid": "uid_alice"},
+             mocks=alice_ok + [parent_snap_mock]),
+        case("seen: sender can get a receipt", "get", "seenReceipts/s1_uid_bob", "ALLOW",
+             user=ALICE,
+             existing={"snapId": "s1", "uid": "uid_bob", "senderUid": "uid_alice",
+                       "seenAtEpochMs": 1700000000000},
+             mocks=alice_ok),
+        case("seen: recipient cannot get a receipt", "get", "seenReceipts/s1_uid_bob", "DENY",
+             user=BOB,
+             existing={"snapId": "s1", "uid": "uid_bob", "senderUid": "uid_alice",
+                       "seenAtEpochMs": 1700000000000},
+             mocks=bob_ok),
+    ]
+
     # Reactions: recipient only, small string or null.
     snap_existing = snap_data(["uid_bob"])
     cases += [

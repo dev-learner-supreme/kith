@@ -77,6 +77,11 @@ data class Friend(
     val hasPassphraseConfigured: Boolean = false
 )
 
+data class SeenReceipt(
+    val uid: String,
+    val seenAtEpochMs: Long
+)
+
 data class FriendGroup(
     val id: String,
     val name: String,

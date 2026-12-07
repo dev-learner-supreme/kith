@@ -297,6 +297,27 @@ service cloud.firestore {
         resource.data.createdByUid == request.auth.uid;
     }
 
+    // Sender-only read receipts. A recipient creates one document per snap;
+    // only the sender can read or list them.
+    match /seenReceipts/{receiptId} {
+      function receiptSnap() {
+        return get(/databases/$(database)/documents/snaps/$(request.resource.data.snapId));
+      }
+
+      allow create, update: if isAllowlisted() &&
+        receiptId == request.resource.data.snapId + "_" + request.auth.uid &&
+        request.auth.uid == request.resource.data.uid &&
+        request.resource.data.senderUid == receiptSnap().data.senderUid &&
+        request.auth.uid in receiptSnap().data.recipientUids &&
+        request.resource.data.keys().hasOnly([
+          'snapId', 'uid', 'senderUid', 'seenAtEpochMs'
+        ]) &&
+        request.resource.data.seenAtEpochMs is int &&
+        request.resource.data.seenAtEpochMs > 0;
+      allow get, list: if isAllowlisted() && resource.data.senderUid == request.auth.uid;
+      allow delete: if false;
+    }
+
     match /snaps/{snapId} {
       function recipientsAreStrings(recipients) {
         return recipients[0] is string &&
