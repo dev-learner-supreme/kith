@@ -2,8 +2,10 @@ package com.arun.kith
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
@@ -62,6 +64,11 @@ import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.arun.kith.notifications.KithNotifications
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.ui.KithHapticsProvider
 import com.arun.kith.ui.KithMotion
@@ -93,10 +100,12 @@ class MainActivity : ComponentActivity() {
         } else {
             app.repository
         }
+        val openInboxFromNotification = intent.getBooleanExtra(KithNotifications.EXTRA_OPEN_INBOX, false)
         setContent {
             KithRoot(
                 repository = repo,
-                themePreferences = themePrefs
+                themePreferences = themePrefs,
+                openInboxRequest = openInboxFromNotification
             )
         }
     }
@@ -109,7 +118,8 @@ fun KithRoot(
     themePreferences: ThemePreferences? = null,
     forcedAppearanceMode: AppearanceMode? = null,
     forcedPaletteStyle: PaletteStyle? = null,
-    forcedImeVisible: Boolean? = null
+    forcedImeVisible: Boolean? = null,
+    openInboxRequest: Boolean = false
 ) {
     val context = LocalContext.current
     val cameraPreferences = remember(context) { CameraPreferences(context) }
@@ -140,6 +150,26 @@ fun KithRoot(
     val friendMemories by viewModel.friendMemories.collectAsStateWithLifecycle()
     val groupMemories by viewModel.groupMemories.collectAsStateWithLifecycle()
     val syncHealth by viewModel.syncHealth.collectAsStateWithLifecycle()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(authState is AuthState.Ready) {
+        if (authState is AuthState.Ready &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    LaunchedEffect(authState, openInboxRequest) {
+        if (openInboxRequest && authState is AuthState.Ready) {
+            viewModel.selectTab(KithTab.INBOX)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.statusMessage) {

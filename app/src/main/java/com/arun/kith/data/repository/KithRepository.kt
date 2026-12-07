@@ -34,6 +34,11 @@ import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.diagnostics.Diagnostics
+import com.arun.kith.notifications.KithAppVisibility
+import com.arun.kith.notifications.KithNotifications
+import com.arun.kith.notifications.SnapNotificationPlanner
+import com.arun.kith.notifications.SnapNotificationPrefs
+import com.arun.kith.notifications.SnapNotificationScheduler
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -631,6 +636,8 @@ class FirebaseKithRepository(
     private val appContext = context.applicationContext
     override val isFirebaseConfigured: Boolean = FirebaseApp.getApps(appContext).isNotEmpty()
 
+    private val notificationPrefs = SnapNotificationPrefs(appContext)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val auth by lazy { FirebaseAuth.getInstance() }
     private val firestore by lazy { FirebaseFirestore.getInstance() }
@@ -768,6 +775,8 @@ class FirebaseKithRepository(
         )
         batch.commit().await()
         _authState.value = AuthState.Ready(user)
+        notificationPrefs.ensureBaseline(user.uid)
+        SnapNotificationScheduler.schedule(appContext)
         attachListeners(user.uid)
 
         val invitedByUid = allowDoc.getString("invitedByUid").orEmpty()
@@ -797,6 +806,7 @@ class FirebaseKithRepository(
 
     override suspend fun signOut() {
         detachListeners()
+        SnapNotificationScheduler.cancel(appContext)
         snapCache.clear()
         cachedDriveToken = null
         rawIncomingSnaps = emptyList()
@@ -1409,6 +1419,7 @@ class FirebaseKithRepository(
                     rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
                     mergeAndRecomputeSnaps(uid)
                     syncIncomingViewedState(uid, rawIncomingSnaps)
+                    maybeNotifyNewSnaps(uid)
                     onEvent()
                 }
 
@@ -1426,6 +1437,16 @@ class FirebaseKithRepository(
                 }
         }
         return { registration.remove() }
+    }
+
+    private fun maybeNotifyNewSnaps(uid: String) {
+        if (KithAppVisibility.isForeground) return
+        if (!KithNotifications.canPost(appContext)) return
+        val lastSeen = notificationPrefs.lastSeen(uid) ?: return
+        val summary = SnapNotificationPlanner.summarize(rawIncomingSnaps, uid, lastSeen) ?: return
+        if (KithNotifications.postNewSnaps(appContext, summary.count, summary.latestSenderName)) {
+            notificationPrefs.markSeen(uid, summary.latestCreatedAtEpochMs)
+        }
     }
 
     private fun parseSnapDoc(doc: com.google.firebase.firestore.DocumentSnapshot): SnapItem? {
