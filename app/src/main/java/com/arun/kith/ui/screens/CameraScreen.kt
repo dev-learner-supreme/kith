@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -72,7 +73,9 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material.icons.rounded.VerticalAlignTop
@@ -92,6 +95,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +120,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -141,6 +148,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.arun.kith.camera.DualSnapComposer
+import com.arun.kith.camera.PhotoAdjustments
 import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.Friend
 import com.arun.kith.data.model.FriendGroup
@@ -282,7 +290,8 @@ fun CameraScreen(
     onSetFriendPassphrase: (friendUid: String, passphrase: String) -> Unit = { _, _ -> },
     captureMode: CaptureMode = CaptureMode.REAR,
     onCaptureModeChange: (CaptureMode) -> Unit = {},
-    onSetPrimaryFront: (Boolean) -> Unit = {}
+    onSetPrimaryFront: (Boolean) -> Unit = {},
+    onUpdatePhotoAdjustments: (hueDegrees: Float, exposureEv: Float) -> Unit = { _, _ -> }
 ) {
     val includeFrontCamera = captureMode == CaptureMode.BOTH
     val selfieOn = includeFrontCamera
@@ -316,6 +325,29 @@ fun CameraScreen(
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var showRecipientSheet by remember { mutableStateOf(false) }
     var showCaptionStyleSheet by remember { mutableStateOf(false) }
+    var showAdjustSheet by remember { mutableStateOf(false) }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isCapturingDual = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    DualSnapComposer.normalizeUri(context, uri)
+                }
+            }.onSuccess { bytes ->
+                if (draft.mediaType != SnapMediaType.DUAL_PHOTO) {
+                    onMediaTypeChange(SnapMediaType.DUAL_PHOTO)
+                }
+                onMediaCaptured(bytes, null, 0L)
+            }.onFailure {
+                onCaptureError("Could not open the selected photo. Please try another.")
+            }
+            isCapturingDual = false
+        }
+    }
     var localCaptionEditing by remember { mutableStateOf(false) }
     var passwordTarget by remember { mutableStateOf<Friend?>(null) }
     var passwordText by remember { mutableStateOf("") }
@@ -552,11 +584,16 @@ fun CameraScreen(
                         null
                     }
                 }
+                val previewColorFilter = remember(draft.hueDegrees, draft.exposureEv) {
+                    PhotoAdjustments.buildColorMatrixValues(draft.hueDegrees, draft.exposureEv)
+                        ?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+                }
                 if (previewBitmap != null) {
                     Image(
                         bitmap = previewBitmap.asImageBitmap(),
                         contentDescription = "Captured dual snap",
                         contentScale = ContentScale.Fit,
+                        colorFilter = previewColorFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -771,6 +808,22 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
+                IconButton(
+                    enabled = !isCapturingDual && !isRecording3s,
+                    onClick = {
+                        galleryPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Icon(
+                        Icons.Rounded.PhotoLibrary,
+                        contentDescription = "Pick photo from gallery",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Button(
                     onClick = {
                         if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
@@ -917,9 +970,11 @@ fun CameraScreen(
                     .graphicsLayer { alpha = controlsAlpha },
                 contentAlignment = Alignment.BottomCenter
             ) {
+            val hasPhotoEdits = !PhotoAdjustments.isIdentity(draft.hueDegrees, draft.exposureEv)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = onDiscard,
@@ -931,10 +986,34 @@ fun CameraScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Retake")
                 }
+                if (draft.mediaType == SnapMediaType.DUAL_PHOTO) {
+                    OutlinedIconButton(
+                        onClick = { showAdjustSheet = true },
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasPhotoEdits) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        ),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = "Adjust photo",
+                            tint = if (hasPhotoEdits) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
                 Button(
                     onClick = { showRecipientSheet = true },
                     modifier = Modifier
-                        .weight(1.4f)
+                        .weight(1.3f)
                         .height(48.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
@@ -1160,6 +1239,101 @@ fun CameraScreen(
             onDesignChange = onCaptionDesignChange,
             onDismiss = { showCaptionStyleSheet = false }
         )
+    }
+
+    if (showAdjustSheet && draft.capturedBytes != null && draft.mediaType == SnapMediaType.DUAL_PHOTO) {
+        PhotoAdjustSheet(
+            hueDegrees = draft.hueDegrees,
+            exposureEv = draft.exposureEv,
+            onUpdate = onUpdatePhotoAdjustments,
+            onDismiss = { showAdjustSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PhotoAdjustSheet(
+    hueDegrees: Float,
+    exposureEv: Float,
+    onUpdate: (hueDegrees: Float, exposureEv: Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isIdentity = PhotoAdjustments.isIdentity(hueDegrees, exposureEv)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Adjust photo", style = MaterialTheme.typography.titleLarge)
+                TextButton(
+                    onClick = { onUpdate(0f, 0f) },
+                    enabled = !isIdentity
+                ) {
+                    Text("Reset")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Hue", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "%+.0f deg".format(hueDegrees),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Slider(
+                    value = hueDegrees,
+                    onValueChange = { onUpdate(it, exposureEv) },
+                    valueRange = PhotoAdjustments.MIN_HUE_DEGREES..PhotoAdjustments.MAX_HUE_DEGREES
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Exposure", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "%+.1f EV".format(exposureEv),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Slider(
+                    value = exposureEv,
+                    onValueChange = { onUpdate(hueDegrees, it) },
+                    valueRange = PhotoAdjustments.MIN_EXPOSURE_EV..PhotoAdjustments.MAX_EXPOSURE_EV
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("Done")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
     }
 }
 

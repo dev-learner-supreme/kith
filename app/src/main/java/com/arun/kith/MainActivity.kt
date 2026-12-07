@@ -379,6 +379,7 @@ fun KithRoot(
                             onCaptionChange = viewModel::updateCaption,
                             onCaptionDesignChange = viewModel::setCaptionDesign,
                             onMediaCaptured = viewModel::onMediaCaptured,
+                            onUpdatePhotoAdjustments = viewModel::updatePhotoAdjustments,
                             onCaptureError = viewModel::reportError,
                             onDiscard = viewModel::discardCapture,
                             onSend = viewModel::sendCapturedSnap,
