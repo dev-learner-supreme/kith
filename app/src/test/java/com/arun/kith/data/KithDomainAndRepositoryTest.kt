@@ -56,6 +56,42 @@ class KithDomainAndRepositoryTest {
     }
 
     @Test
+    fun sendSnap_recordsPipOnlyWhenReactionBytesExist() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+
+        val flat = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(16) { 1 },
+            reactionBytes = null,
+            caption = "Gallery pick",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        ).getOrThrow()
+        assertThat(flat.hasPip).isFalse()
+
+        val dual = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(16) { 2 },
+            reactionBytes = ByteArray(16) { 3 },
+            caption = "Front and back",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        ).getOrThrow()
+        assertThat(dual.hasPip).isTrue()
+    }
+
+    @Test
     fun captionInput_preservesTypedSpaces_butSendNormalizationTrimsEdges() {
         assertThat(KithDomainRules.sanitizeCaptionInput("looking ")).isEqualTo("looking ")
         assertThat(KithDomainRules.sanitizeCaptionInput("looking good "))

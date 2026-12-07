@@ -93,6 +93,8 @@ data class SnapItem(
     val groupId: String? = null,
     val groupName: String? = null,
     val mediaType: SnapMediaType,
+    /** True only when the image/clip includes a front-camera picture-in-picture. */
+    val hasPip: Boolean = false,
     val caption: String = "",
     val captionDesign: CaptionDesign = CaptionDesign(),
     val durationMs: Long = 0L,
