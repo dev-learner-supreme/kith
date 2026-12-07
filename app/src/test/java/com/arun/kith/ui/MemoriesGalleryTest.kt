@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.arun.kith.camera.DualSnapComposer
@@ -183,7 +184,11 @@ class MemoriesGalleryTest {
         val thumb1 = Bitmap.createBitmap(240, 320, Bitmap.Config.RGB_565).apply { eraseColor(Color.rgb(90, 120, 160)) }
         val thumb2 = Bitmap.createBitmap(240, 320, Bitmap.Config.RGB_565).apply { eraseColor(Color.rgb(150, 95, 110)) }
         val thumb4 = Bitmap.createBitmap(240, 320, Bitmap.Config.RGB_565).apply { eraseColor(Color.rgb(70, 140, 110)) }
-        val jpeg1 = DualSnapComposer.bitmapToJpegBytes(thumb1)
+        // Tall, light image: the viewer header used to disappear against it.
+        val tallLight = Bitmap.createBitmap(600, 1800, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        val jpeg1 = DualSnapComposer.bitmapToJpegBytes(tallLight)
 
         val tileStates = mapOf(
             "m1" to MemoryTileState("m1", MemoryTileStatus.READY, "uid_ria", "Ria", "Sunset pier", version = 1),
@@ -272,6 +277,15 @@ class MemoriesGalleryTest {
         composeRule.waitForIdle()
         assertThat(activeSnapId).isEqualTo("m1")
         composeRule.onAllNodesWithText("Sunset pier").assertCountEquals(2)
+
+        composeRule.onNodeWithTag("viewer-header-scrim").assertExists()
+        composeRule.onNodeWithTag("viewer-header").assertIsDisplayed()
+        val scrim = composeRule.onNodeWithTag("viewer-header-scrim")
+            .fetchSemanticsNode().boundsInRoot
+        val header = composeRule.onNodeWithTag("viewer-header")
+            .fetchSemanticsNode().boundsInRoot
+        assertThat(header.top).isAtLeast(scrim.top)
+        assertThat(header.bottom).isAtMost(scrim.bottom)
 
         val dialogView = ShadowDialog.getLatestDialog()?.window?.decorView
         saveScreenshot(dialogView, "memories_swipe_viewer.png")
