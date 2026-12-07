@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.arun.kith.BuildConfig
+import com.arun.kith.camera.PhotoAdjustments
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.model.CaptionDesign
@@ -26,6 +27,7 @@ import com.arun.kith.update.ApkDownloadResult
 import com.arun.kith.update.GitHubReleaseUpdater
 import com.arun.kith.update.ReleaseManifest
 import com.arun.kith.update.UpdateCheckResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class KithTab {
     INBOX,
@@ -56,7 +59,9 @@ data class CameraDraftState(
     val capturedBytes: ByteArray? = null,
     val reactionBytes: ByteArray? = null,
     val capturedDurationMs: Long = 0L,
-    val concurrentDualSupported: Boolean? = null
+    val concurrentDualSupported: Boolean? = null,
+    val hueDegrees: Float = 0f,
+    val exposureEv: Float = 0f
 )
 
 data class KithUiState(
@@ -282,6 +287,23 @@ class KithViewModel(
         }
     }
 
+    fun updatePhotoAdjustments(hueDegrees: Float, exposureEv: Float) {
+        _uiState.update {
+            it.copy(
+                cameraDraft = it.cameraDraft.copy(
+                    hueDegrees = hueDegrees.coerceIn(
+                        PhotoAdjustments.MIN_HUE_DEGREES,
+                        PhotoAdjustments.MAX_HUE_DEGREES
+                    ),
+                    exposureEv = exposureEv.coerceIn(
+                        PhotoAdjustments.MIN_EXPOSURE_EV,
+                        PhotoAdjustments.MAX_EXPOSURE_EV
+                    )
+                )
+            )
+        }
+    }
+
     fun onMediaCaptured(
         primaryBytes: ByteArray,
         reactionBytes: ByteArray?,
@@ -292,7 +314,9 @@ class KithViewModel(
                 cameraDraft = it.cameraDraft.copy(
                     capturedBytes = primaryBytes,
                     reactionBytes = reactionBytes,
-                    capturedDurationMs = KithDomainRules.clampVideoDurationMs(durationMs)
+                    capturedDurationMs = KithDomainRules.clampVideoDurationMs(durationMs),
+                    hueDegrees = 0f,
+                    exposureEv = 0f
                 )
             )
         }
@@ -321,9 +345,23 @@ class KithViewModel(
         }
         Diagnostics.breadcrumb("send:start")
         viewModelScope.launch {
+            val primaryToSend = if (
+                draft.mediaType == SnapMediaType.DUAL_PHOTO &&
+                !PhotoAdjustments.isIdentity(draft.hueDegrees, draft.exposureEv)
+            ) {
+                withContext(Dispatchers.Default) {
+                    PhotoAdjustments.applyToJpegBytes(
+                        bytes,
+                        draft.hueDegrees,
+                        draft.exposureEv
+                    )
+                }
+            } else {
+                bytes
+            }
             val result = repository.sendSnap(
                 mediaType = draft.mediaType,
-                primaryBytes = bytes,
+                primaryBytes = primaryToSend,
                 reactionBytes = draft.reactionBytes,
                 caption = draft.caption,
                 captionDesign = draft.captionDesign,

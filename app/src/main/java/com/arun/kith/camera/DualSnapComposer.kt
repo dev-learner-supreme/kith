@@ -1,5 +1,6 @@
 package com.arun.kith.camera
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -8,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.media.ExifInterface
+import android.net.Uri
 import com.arun.kith.data.model.PipCorner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -36,33 +38,98 @@ object DualSnapComposer {
             )
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-        val rotationDegrees = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
+        val oriented = applyOrientationAndScale(decoded, orientation, mirrorHorizontally)
+        return scaleDownIfNeeded(oriented)
+    }
 
-        val matrix = Matrix().apply {
-            if (rotationDegrees != 0f) postRotate(rotationDegrees)
-            if (mirrorHorizontally) postScale(-1f, 1f)
-        }
+    /**
+     * Reads a single gallery image Uri without decoding a full high-megapixel bitmap into RAM:
+     * reads EXIF orientation first, downsamples via power-of-2 `inSampleSize`, normalizes
+     * orientation, caps longest edge at [MAX_DIM_PX], and compresses to JPEG bytes.
+     */
+    fun normalizeUri(context: Context, uri: Uri): ByteArray {
+        val resolver = context.contentResolver
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-        val oriented = if (rotationDegrees != 0f || mirrorHorizontally) {
-            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-                .also { if (it !== decoded) decoded.recycle() }
-        } else {
-            decoded
-        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val opened = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+            true
+        } ?: false
+        if (!opened) error("Unable to open selected photo")
 
-        val longest = max(oriented.width, oriented.height)
-        if (longest <= MAX_DIM_PX) return oriented
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DIM_PX)
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: error("Unable to decode selected photo")
+
+        val oriented = applyOrientationAndScale(decoded, orientation, mirrorHorizontally = false)
+        val scaled = scaleDownIfNeeded(oriented)
+        return bitmapToJpegBytes(scaled).also {
+            scaled.recycle()
+        }
+    }
+
+    internal fun computeInSampleSize(rawWidth: Int, rawHeight: Int, maxDimPx: Int): Int {
+        if (rawWidth <= 0 || rawHeight <= 0 || maxDimPx <= 0) return 1
+        var sample = 1
+        var longest = max(rawWidth, rawHeight)
+        while (longest / 2 >= maxDimPx) {
+            sample *= 2
+            longest /= 2
+        }
+        return sample
+    }
+
+    private fun applyOrientationAndScale(
+        decoded: Bitmap,
+        orientation: Int,
+        mirrorHorizontally: Boolean
+    ): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.postRotate(180f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        }
+        if (mirrorHorizontally) {
+            matrix.postScale(-1f, 1f)
+        }
+        if (matrix.isIdentity) return decoded
+        return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            .also { if (it !== decoded) decoded.recycle() }
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap): Bitmap {
+        val longest = max(bitmap.width, bitmap.height)
+        if (longest <= MAX_DIM_PX) return bitmap
 
         val scale = MAX_DIM_PX.toFloat() / longest.toFloat()
-        val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
-        val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
-            if (it !== oriented) oriented.recycle()
+        val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also {
+            if (it !== bitmap) bitmap.recycle()
         }
     }
 
