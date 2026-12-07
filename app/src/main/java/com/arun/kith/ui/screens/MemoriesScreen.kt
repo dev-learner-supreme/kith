@@ -1194,6 +1194,9 @@ private fun ManageFriendsSheet(
         generatedInviteCode?.takeIf { it.isNotBlank() }?.let { InviteQr.bitmap(it) }
     }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
+    val displayedStatus = statusMessage?.takeUnless {
+        !generatedInviteCode.isNullOrBlank() && it.startsWith("Invite code ", ignoreCase = true)
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -1222,96 +1225,108 @@ private fun ManageFriendsSheet(
                 color = MaterialTheme.colorScheme.primary
             )
 
+            val hasInvite = !generatedInviteCode.isNullOrBlank()
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Invite Someone to Kith", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Generate a single-use invite code so any friend you choose can unlock the app.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = onCreateInviteCode,
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Generate Invite Code")
+                        Text(
+                            text = "Invite a friend",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasInvite) {
+                            TextButton(onClick = onCreateInviteCode) {
+                                Text("New code")
+                            }
+                        }
                     }
-                    AnimatedVisibility(
-                        visible = !generatedInviteCode.isNullOrBlank(),
-                        enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
-                        exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                    if (!hasInvite) {
+                        Text(
+                            text = "Single-use code, expires in seven days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onCreateInviteCode,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
+                            Text("Generate invite")
+                        }
+                    } else {
+                        val codeText = generatedInviteCode.orEmpty()
                         inviteQr?.let { qr ->
                             Image(
                                 bitmap = qr.asImageBitmap(),
                                 contentDescription = "Invite QR code",
                                 modifier = Modifier
-                                    .size(180.dp)
+                                    .size(156.dp)
                                     .background(Color.White)
-                                    .padding(8.dp)
+                                    .padding(6.dp)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
+                        Text(
+                            text = codeText,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(
-                                        ClipData.newPlainText("Kith invite code", generatedInviteCode.orEmpty())
-                                    )
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", codeText))
                                     copiedInvite = true
-                                },
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                val codeText = generatedInviteCode.orEmpty()
-                                Text(if (copiedInvite) "Copied $codeText" else "Copy $codeText")
-                            }
-                            Button(
-                                onClick = {
-                                    val codeText = generatedInviteCode.orEmpty()
-                                    val shareText =
-                                        "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
-                                    val qr = inviteQr
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        if (qr != null) {
-                                            val dir = java.io.File(context.cacheDir, "invite-cards").apply { mkdirs() }
-                                            val file = java.io.File(dir, "$codeText.png")
-                                            file.outputStream().use { out ->
-                                                qr.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, out)
-                                            }
-                                            val uri = FileProvider.getUriForFile(
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            text = if (copiedInvite) "Copied to clipboard" else "Tap the code to copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                val shareText =
+                                    "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
+                                val qr = inviteQr
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    if (qr != null) {
+                                        val dir = java.io.File(context.cacheDir, "invite-cards").apply { mkdirs() }
+                                        val file = java.io.File(dir, "$codeText.png")
+                                        file.outputStream().use { out ->
+                                            qr.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, out)
+                                        }
+                                        type = "image/png"
+                                        putExtra(
+                                            Intent.EXTRA_STREAM,
+                                            FileProvider.getUriForFile(
                                                 context,
                                                 "${context.packageName}.fileprovider",
                                                 file
                                             )
-                                            type = "image/png"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        } else {
-                                            type = "text/plain"
-                                        }
-                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                        )
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    } else {
+                                        type = "text/plain"
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Share invite"))
-                                },
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Text("Share")
-                            }
-                        }
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share invite"))
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Share invite")
                         }
                     }
                 }
@@ -1344,11 +1359,11 @@ private fun ManageFriendsSheet(
             }
 
             AnimatedVisibility(
-                visible = !statusMessage.isNullOrBlank(),
+                visible = !displayedStatus.isNullOrBlank(),
                 enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
                 exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
             ) {
-                val msg = statusMessage.orEmpty()
+                val msg = displayedStatus.orEmpty()
                 val isError = msg.contains("could not", ignoreCase = true) ||
                     msg.contains("cannot", ignoreCase = true) ||
                     msg.contains("no allowlisted", ignoreCase = true) ||

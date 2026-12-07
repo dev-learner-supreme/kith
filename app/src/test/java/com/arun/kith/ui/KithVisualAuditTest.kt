@@ -436,7 +436,7 @@ class KithVisualAuditTest {
         composeTestRule.onNodeWithText("Memories").performClick()
         capture("26-memories-friends-empty", hostView)
         composeTestRule.onNodeWithContentDescription("Manage Friends").performClick()
-        composeTestRule.onNodeWithText("Invite Someone to Kith").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Invite a friend").assertIsDisplayed()
         capture("27-manage-friends-empty", hostView)
     }
 
