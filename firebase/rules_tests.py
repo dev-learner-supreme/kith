@@ -32,13 +32,13 @@ BASE_MS = 4102444800000  # 2100-01-01
 TEST_TIME = "2026-09-19T00:00:00Z"
 INVITE_CODE = "JOIN-ABC234"
 LEGACY_FRIEND_CODE = "KITH-UHEN"
-LEGACY_INVITE_CODE = "JOIN-4UU5"
+LEGACY_INVITE_CODE = "JOIN-ABC234"
 
 
 def auth(user):
     if user is None:
         return None
-    return {"uid": user[0], "token": {"email": user[1]}}
+    return {"uid": user[0], "token": {"email": user[1], "email_verified": True}}
 
 
 def exists_mock(path, value):
@@ -291,7 +291,9 @@ def build_cases():
         "driveConnected": False,
     }
     cases += [
-        case("users: allowlisted get allowed", "get", "users/uid_bob", "ALLOW",
+        case("users: friend get allowed", "get", "users/uid_bob", "ALLOW",
+             user=ALICE, mocks=alice_ok + [friendship(ALICE, BOB, "ACTIVE")]),
+        case("users: non-friend get denied", "get", "users/uid_bob", "DENY",
              user=ALICE, mocks=alice_ok),
         case("users: list denied", "list", "users", "DENY", user=ALICE, mocks=alice_ok),
         case("users: update own display name allowed", "update", "users/uid_alice", "ALLOW",
@@ -367,6 +369,11 @@ def build_cases():
              existing=friend_data("uid_bob", status="REQUESTED"),
              data=friend_data("uid_bob", status="ACTIVE"),
              mocks=alice_ok + [friendship(BOB, ALICE, "REQUESTED")]),
+        case("friends: subject may remove an active edge", "update",
+             "users/uid_bob/friends/uid_alice", "ALLOW", user=ALICE,
+             existing=friend_data("uid_alice", status="ACTIVE"),
+             data=friend_data("uid_alice", status="REMOVED"),
+             mocks=alice_ok),
         case("friends: uid field must match document id", "create",
              "users/uid_alice/friends/uid_bob", "DENY", user=ALICE,
              data=friend_data("uid_carol", status="REQUESTED"), mocks=alice_ok),
@@ -445,7 +452,8 @@ def build_cases():
     }
     cases += [
         case("seen: recipient own receipt allowed", "create", "seenReceipts/s1_uid_bob",
-             "ALLOW", user=BOB, data=receipt, mocks=bob_ok + [parent_snap_mock]),
+             "ALLOW", user=BOB, data=receipt,
+             mocks=bob_ok + [parent_snap_mock, friendship(BOB, ALICE, "ACTIVE")]),
         case("seen: sender writes a receipt denied", "create", "seenReceipts/s1_uid_alice",
              "DENY", user=ALICE, data={**receipt, "uid": "uid_alice"},
              mocks=alice_ok + [parent_snap_mock]),
@@ -461,12 +469,27 @@ def build_cases():
              mocks=bob_ok),
     ]
 
+    # The sender can delete an ex-friend's key envelope; the recipient cannot.
+    stored_envelope = {
+        "wrappedCekBase64": "d3JhcHBlZA==", "cekIvBase64": "aXY=",
+        "kdfSaltBase64": "c2FsdA==", "kdfIterations": 200000, "keyVersion": 1,
+    }
+    cases += [
+        case("keys: sender can delete a recipient envelope", "delete",
+             "snaps/s1/keys/uid_bob", "ALLOW", user=ALICE,
+             existing=stored_envelope, mocks=alice_ok + [parent_snap_mock]),
+        case("keys: recipient cannot delete their own envelope", "delete",
+             "snaps/s1/keys/uid_bob", "DENY", user=BOB,
+             existing=stored_envelope, mocks=bob_ok + [parent_snap_mock]),
+    ]
+
     # Reactions: recipient only, small string or null.
     snap_existing = snap_data(["uid_bob"])
     cases += [
         case("reactions: recipient sets emoji allowed", "update", "snaps/s1", "ALLOW", user=BOB,
              existing=snap_existing,
-             data={**snap_existing, "reactionBadge": "\u2764\uFE0F"}, mocks=bob_ok),
+             data={**snap_existing, "reactionBadge": "\u2764\uFE0F"},
+             mocks=bob_ok + [friendship(BOB, ALICE, "ACTIVE")]),
         case("reactions: sender reaction denied", "update", "snaps/s1", "DENY", user=ALICE,
              existing=snap_existing,
              data={**snap_existing, "reactionBadge": "\u2764\uFE0F"}, mocks=alice_ok),
@@ -475,10 +498,12 @@ def build_cases():
              data={**snap_existing, "reactionBadge": "x" * 17}, mocks=bob_ok),
         case("reactions: clearing badge allowed", "update", "snaps/s1", "ALLOW", user=BOB,
              existing={**snap_existing, "reactionBadge": "\u2764\uFE0F"},
-             data={**snap_existing, "reactionBadge": None}, mocks=bob_ok),
+             data={**snap_existing, "reactionBadge": None},
+             mocks=bob_ok + [friendship(BOB, ALICE, "ACTIVE")]),
         case("reactions: own map entry allowed", "update", "snaps/s1", "ALLOW", user=BOB,
              existing=snap_existing,
-             data={**snap_existing, "reactions": {"uid_bob": "heart"}}, mocks=bob_ok),
+             data={**snap_existing, "reactions": {"uid_bob": "heart"}},
+             mocks=bob_ok + [friendship(BOB, ALICE, "ACTIVE")]),
         case("reactions: another uid entry denied", "update", "snaps/s1", "DENY", user=BOB,
              existing=snap_existing,
              data={**snap_existing, "reactions": {"uid_alice": "fire"}}, mocks=bob_ok),
@@ -487,7 +512,8 @@ def build_cases():
              data={**snap_existing, "reactions": {"uid_bob": "shrug"}}, mocks=bob_ok),
         case("reactions: clearing own map entry allowed", "update", "snaps/s1", "ALLOW", user=BOB,
              existing={**snap_existing, "reactions": {"uid_bob": "heart"}},
-             data={**snap_existing, "reactions": {}}, mocks=bob_ok),
+             data={**snap_existing, "reactions": {}},
+             mocks=bob_ok + [friendship(BOB, ALICE, "ACTIVE")]),
     ]
 
     return cases

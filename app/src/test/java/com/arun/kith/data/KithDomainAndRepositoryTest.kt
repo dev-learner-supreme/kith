@@ -25,6 +25,24 @@ import org.junit.Test
 class KithDomainAndRepositoryTest {
 
     @Test
+    fun removingFriendAlsoDropsTheirStoredPassphrase() = runTest {
+        val vault = InMemoryFriendVault()
+        val repo = InMemoryKithRepository(
+            vault = vault,
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        repo.setFriendPassphrase("uid_dev", listOf("remove", "fixture").joinToString("-"))
+        assertThat(vault.hasPassphrase("uid_dev")).isTrue()
+
+        repo.removeFriend("uid_dev").getOrThrow()
+
+        assertThat(vault.hasPassphrase("uid_dev")).isFalse()
+        assertThat(repo.friends.value.first { it.uid == "uid_dev" }.status)
+            .isEqualTo(FriendStatus.REMOVED)
+    }
+
+    @Test
     fun groupAccentIsStableAndFromThePalette() {
         val first = groupAccentColor("group_trip")
         val again = groupAccentColor("group_trip")

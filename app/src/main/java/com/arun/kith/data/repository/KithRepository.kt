@@ -450,6 +450,7 @@ class InMemoryKithRepository(
                 group.copy(memberUids = group.memberUids.filterNot { it == friendUid })
             }
         }
+        vault.removePassphrase(friendUid)
         recomputeMemories()
         return Result.success(Unit)
     }
@@ -1166,10 +1167,44 @@ class FirebaseKithRepository(
     override suspend fun removeFriend(friendUid: String): Result<Unit> = runCatching {
         check(isFirebaseConfigured) { "Firebase is not configured yet" }
         val uid = auth.currentUser?.uid ?: error("Not signed in")
-        firestore.collection("users").document(uid)
-            .collection("friends").document(friendUid)
-            .update("status", FriendStatus.REMOVED.name)
+
+        // Revoke the ex-friend's envelopes on snaps I sent before changing the
+        // edge. If this fails (offline), the whole removal fails and can retry,
+        // rather than pretending access was revoked.
+        val sent = firestore.collection("snaps")
+            .whereEqualTo("senderUid", uid)
+            .get()
             .await()
+            .documents
+        sent.chunked(400).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { doc ->
+                @Suppress("UNCHECKED_CAST")
+                val recipients = (doc.get("recipientUids") as? List<String>).orEmpty()
+                if (friendUid in recipients) {
+                    batch.delete(
+                        firestore.collection("snaps").document(doc.id)
+                            .collection("keys").document(friendUid)
+                    )
+                }
+            }
+            batch.commit().await()
+        }
+
+        val now = System.currentTimeMillis()
+        val batch = firestore.batch()
+        batch.update(
+            firestore.collection("users").document(uid)
+                .collection("friends").document(friendUid),
+            mapOf("status" to FriendStatus.REMOVED.name, "updatedAtEpochMs" to now)
+        )
+        batch.update(
+            firestore.collection("users").document(friendUid)
+                .collection("friends").document(uid),
+            mapOf("status" to FriendStatus.REMOVED.name, "updatedAtEpochMs" to now)
+        )
+        batch.commit().await()
+        vault.removePassphrase(friendUid)
     }
 
     override suspend fun setFriendPassphrase(friendUid: String, passphrase: String): Result<Unit> = runCatching {
