@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -475,6 +476,8 @@ private fun MemoryBubbleCard(
     bubble: MemoryBubble,
     onClick: () -> Unit
 ) {
+    val isGroup = bubble.id.startsWith("group_")
+    val accent = if (isGroup) groupAccentColor(bubble.id) else null
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -497,10 +500,11 @@ private fun MemoryBubbleCard(
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(
-                                if (index == 0) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
+                                when {
+                                    accent != null && index == 0 -> accent.copy(alpha = 0.72f)
+                                    accent != null -> accent.copy(alpha = 0.42f)
+                                    index == 0 -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
                                 }
                             )
                             .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
@@ -577,6 +581,14 @@ private fun MemoryBubbleDetailView(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Column(modifier = Modifier.weight(1f)) {
+                if (bubble.id.startsWith("group_")) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(groupAccentColor(bubble.id))
+                    )
+                }
                 Text(
                     text = bubble.title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -1112,6 +1124,17 @@ private fun MemoryGalleryViewerDialog(
     }
 }
 
+/** Stable accent per group so groups have a small, quiet identity. */
+internal fun groupAccentColor(seed: String): Color {
+    val palette = listOf(
+        Color(0xFFC8B6FF),
+        Color(0xFFE8B4D8),
+        Color(0xFF9FD8C4),
+        Color(0xFFF0C987)
+    )
+    return palette[(seed.hashCode() and Int.MAX_VALUE) % palette.size]
+}
+
 internal fun groupSnapsByDayLabel(
     snaps: List<SnapItem>,
     nowEpochMs: Long = System.currentTimeMillis(),
@@ -1219,18 +1242,36 @@ private fun ManageFriendsSheet(
                         enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
                         exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(
-                                    ClipData.newPlainText("Kith invite code", generatedInviteCode.orEmpty())
-                                )
-                                copiedInvite = true
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            val codeText = generatedInviteCode.orEmpty()
-                            Text(if (copiedInvite) "Copied $codeText" else "Copy $codeText")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(
+                                        ClipData.newPlainText("Kith invite code", generatedInviteCode.orEmpty())
+                                    )
+                                    copiedInvite = true
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                val codeText = generatedInviteCode.orEmpty()
+                                Text(if (copiedInvite) "Copied $codeText" else "Copy $codeText")
+                            }
+                            Button(
+                                onClick = {
+                                    val codeText = generatedInviteCode.orEmpty()
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share invite"))
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Share")
+                            }
                         }
                     }
                 }
