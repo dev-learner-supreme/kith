@@ -7,10 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.view.View
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +23,8 @@ import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.ui.CameraDraftState
 import com.arun.kith.ui.KithViewModel
 import com.arun.kith.ui.screens.CameraScreen
+import com.arun.kith.ui.screens.exposureGradientColors
+import com.arun.kith.ui.screens.hueGradientColors
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.google.common.truth.Truth.assertThat
@@ -33,6 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -217,6 +222,94 @@ class PhotoAdjustmentsAndGalleryTest {
 
         val sheetView = ShadowDialog.getLatestDialog()?.window?.decorView
         saveScreenshot(sheetView, "camera_adjust_sheet.png")
+    }
+
+    @Test
+    fun hueGradientCoversTheColourWheelAndExposureRunsBlackToWhite() {
+        val hue = hueGradientColors()
+        assertThat(hue.size).isAtLeast(7)
+        assertThat(hue.distinct().size).isAtLeast(10)
+
+        val first = hue.first()
+        val middle = hue[hue.size / 2]
+        assertThat(first.green).isGreaterThan(first.red)
+        assertThat(first.blue).isGreaterThan(first.red)
+        assertThat(middle.red).isGreaterThan(middle.green)
+        assertThat(middle.red).isGreaterThan(middle.blue)
+
+        val exposure = exposureGradientColors()
+        assertThat(exposure.first().luminance()).isLessThan(0.05f)
+        assertThat(exposure.last().luminance()).isGreaterThan(0.95f)
+        assertThat(exposure[exposure.size / 2].red).isWithin(0.05f).of(0.5f)
+    }
+
+    @Test
+    fun adjustSheetSlidersPaintTheGradients() {
+        val sampleBmp = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(70, 90, 130))
+        }
+        val sampleJpeg = DualSnapComposer.bitmapToJpegBytes(sampleBmp)
+        sampleBmp.recycle()
+
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                CameraScreen(
+                    draft = CameraDraftState(
+                        mediaType = SnapMediaType.DUAL_PHOTO,
+                        capturedBytes = sampleJpeg,
+                        hueDegrees = 0f,
+                        exposureEv = 0.5f
+                    ),
+                    friends = emptyList(),
+                    groups = emptyList(),
+                    driveConnected = true,
+                    onOpenDriveSettings = {},
+                    onMediaTypeChange = {},
+                    onToggleCamera = {},
+                    onTogglePipCorner = {},
+                    onConcurrentSupportDetected = {},
+                    onCaptionChange = {},
+                    onCaptionDesignChange = {},
+                    onMediaCaptured = { _, _, _ -> },
+                    onCaptureError = {},
+                    onDiscard = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Adjust photo").performClick()
+        composeRule.waitForIdle()
+
+        val decor = ShadowDialog.getLatestDialog()?.window?.decorView
+            ?: error("Adjust sheet dialog missing")
+        val bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        decor.draw(Canvas(bitmap))
+
+        fun sample(tag: String, fraction: Float): Int {
+            val bounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            val x = (bounds.left + bounds.width * fraction).toInt()
+            val y = (bounds.top + bounds.height / 2f).toInt()
+            return bitmap.getPixel(x, y)
+        }
+
+        val hueLeft = sample("hue-slider", 0.2f)
+        val hueRight = sample("hue-slider", 0.8f)
+        val hueSpread = maxOf(
+            abs(Color.red(hueLeft) - Color.red(hueRight)),
+            abs(Color.green(hueLeft) - Color.green(hueRight)),
+            abs(Color.blue(hueLeft) - Color.blue(hueRight))
+        )
+        assertThat(hueSpread).isAtLeast(80)
+
+        val exposureLeft = sample("exposure-slider", 0.15f)
+        val exposureRight = sample("exposure-slider", 0.9f)
+        val leftLuma = (Color.red(exposureLeft) + Color.green(exposureLeft) + Color.blue(exposureLeft)) / 3
+        val rightLuma = (Color.red(exposureRight) + Color.green(exposureRight) + Color.blue(exposureRight)) / 3
+        assertThat(leftLuma).isLessThan(80)
+        assertThat(rightLuma).isGreaterThan(170)
+
+        bitmap.recycle()
     }
 
     private fun saveScreenshot(view: View?, filename: String) {

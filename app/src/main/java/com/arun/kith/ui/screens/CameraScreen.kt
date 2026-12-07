@@ -128,6 +128,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -152,6 +153,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -1290,6 +1292,38 @@ fun CameraScreen(
     }
 }
 
+
+@Composable
+private fun GradientSliderTrack(brush: Brush) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(CircleShape)
+            .background(brush)
+    )
+}
+
+/** Full hue wheel: -180 degrees is cyan, 0 is red, +180 is cyan again. */
+internal fun hueGradientColors(): List<Color> = (0..12).map { step ->
+    val hue = ((step * 30f) - 180f + 360f) % 360f
+    Color.hsv(hue, 0.92f, 1f)
+}
+
+internal fun hueGradientBrush(): Brush = Brush.horizontalGradient(hueGradientColors())
+
+/** Exposure stops: black at -2 EV, neutral grey at 0 EV, white at +2 EV. */
+internal fun exposureGradientColors(): List<Color> = listOf(
+    Color.Black,
+    Color(0xFF303030),
+    Color(0xFF808080),
+    Color(0xFFC8C8C8),
+    Color.White
+)
+
+internal fun exposureGradientBrush(): Brush =
+    Brush.horizontalGradient(exposureGradientColors())
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhotoAdjustSheet(
@@ -1340,7 +1374,11 @@ internal fun PhotoAdjustSheet(
                 Slider(
                     value = hueDegrees,
                     onValueChange = { onUpdate(it, exposureEv) },
-                    valueRange = PhotoAdjustments.MIN_HUE_DEGREES..PhotoAdjustments.MAX_HUE_DEGREES
+                    valueRange = PhotoAdjustments.MIN_HUE_DEGREES..PhotoAdjustments.MAX_HUE_DEGREES,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hue-slider"),
+                    track = { GradientSliderTrack(hueGradientBrush()) }
                 )
             }
 
@@ -1359,7 +1397,11 @@ internal fun PhotoAdjustSheet(
                 Slider(
                     value = exposureEv,
                     onValueChange = { onUpdate(hueDegrees, it) },
-                    valueRange = PhotoAdjustments.MIN_EXPOSURE_EV..PhotoAdjustments.MAX_EXPOSURE_EV
+                    valueRange = PhotoAdjustments.MIN_EXPOSURE_EV..PhotoAdjustments.MAX_EXPOSURE_EV,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("exposure-slider"),
+                    track = { GradientSliderTrack(exposureGradientBrush()) }
                 )
             }
 
