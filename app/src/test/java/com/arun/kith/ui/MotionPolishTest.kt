@@ -157,6 +157,7 @@ class MotionPolishTest {
                     onSetHapticsEnabled = {},
                     onCheckForUpdate = {},
                     onInstallUpdate = { _, _ -> },
+                    onExportMemories = {},
                     onSignOut = {}
                 )
             }

@@ -196,7 +196,7 @@ fun MemoriesScreen(
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
     onSignOut: () -> Unit,
-    onExportMemories: (Uri) -> Unit = {},
+    onExportMemories: (Uri) -> Unit,
     tileStates: Map<String, MemoryTileState> = emptyMap(),
     thumbnailLookup: (String) -> Bitmap? = { null },
     decodedLookup: (String) -> SnapDecodeResult.Ready? = { null },
@@ -1194,6 +1194,7 @@ private fun ManageFriendsSheet(
         generatedInviteCode?.takeIf { it.isNotBlank() }?.let { InviteQr.bitmap(it) }
     }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
+    var removeTarget by remember { mutableStateOf<Friend?>(null) }
     val displayedStatus = statusMessage?.takeUnless {
         !generatedInviteCode.isNullOrBlank() && it.startsWith("Invite code ", ignoreCase = true)
     }
@@ -1501,7 +1502,7 @@ private fun ManageFriendsSheet(
                                     Icon(Icons.Rounded.Key, contentDescription = "Set Encryption Key")
                                 }
                                 IconButton(
-                                    onClick = { onRemoveFriend(friend.uid) },
+                                    onClick = { removeTarget = friend },
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
@@ -1530,6 +1531,44 @@ private fun ManageFriendsSheet(
             onDismiss = { passphraseTarget = null }
         )
     }
+
+    removeTarget?.let { ex ->
+        FriendRemovalDialog(
+            friendName = ex.displayName,
+            onRemove = {
+                onRemoveFriend(ex.uid)
+                removeTarget = null
+            },
+            onDismiss = { removeTarget = null }
+        )
+    }
+}
+
+@Composable
+internal fun FriendRemovalDialog(
+    friendName: String,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remove $friendName?") },
+        text = {
+            Text(
+                "You will stop seeing each other's snaps, and the shared passwords stored on this phone are deleted. This cannot be undone."
+            )
+        },
+        confirmButton = {
+            Button(onClick = onRemove) {
+                Text("Remove")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 internal fun isFriendPassphraseValid(passphrase: String): Boolean = passphrase.isNotBlank()
