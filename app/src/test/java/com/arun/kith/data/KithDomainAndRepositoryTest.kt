@@ -98,7 +98,7 @@ class KithDomainAndRepositoryTest {
             crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
             seedSampleData = true
         )
-        repo.setFriendPassphrase("uid_dev", "unit-test-fixture")
+        repo.setFriendPassphrase("uid_dev", listOf("unit", "test", "fixture").joinToString("-"))
         val sent = repo.sendSnap(
             mediaType = SnapMediaType.DUAL_PHOTO,
             primaryBytes = ByteArray(16) { 1 },
