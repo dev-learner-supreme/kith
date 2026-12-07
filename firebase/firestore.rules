@@ -391,11 +391,29 @@ service cloud.firestore {
 
       allow create: if isAllowlisted() && validSnapFields();
 
-      // Only allow updating reactionBadge by a recipient (zero chat messages).
+      function validReactionUpdate() {
+        let oldReactions = resource.data.get('reactions', {});
+        let newReactions = request.resource.data.get('reactions', {});
+        return newReactions is map &&
+          newReactions.diff(oldReactions).affectedKeys().hasOnly([request.auth.uid]) &&
+          (
+            !(request.auth.uid in newReactions) ||
+            newReactions[request.auth.uid] in [
+              'heart', 'fire', 'haha', 'hundred', 'heart_eyes', 'clap', 'felt'
+            ]
+          );
+      }
+
+      // A recipient may set only their own entry in the reactions map. The
+      // legacy reactionBadge field stays writable for 0.1.10 clients and is
+      // mirrored by the new client for older readers.
       allow update: if isAllowlisted() &&
         request.auth.uid in resource.data.recipientUids &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactionBadge']) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['reactions', 'reactionBadge']) &&
+        validReactionUpdate() &&
         (
+          !('reactionBadge' in request.resource.data) ||
           request.resource.data.reactionBadge == null ||
           (request.resource.data.reactionBadge is string &&
             request.resource.data.reactionBadge.size() <= 16)

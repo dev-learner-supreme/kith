@@ -746,7 +746,7 @@ private fun MemoryPhotoTile(
     thumbnail: Bitmap?,
     onClick: () -> Unit
 ) {
-    val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
+    val topReaction = KithReactions.top(snap.reactions, snap.reactionBadge)
     val tileCaption = tile?.caption?.takeIf { it.isNotBlank() } ?: snap.caption
 
     Box(
@@ -848,7 +848,7 @@ private fun MemoryPhotoTile(
             }
         }
 
-        if (reactionEmoji != null) {
+        if (topReaction != null) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = Color(0xAA11111A),
@@ -857,7 +857,11 @@ private fun MemoryPhotoTile(
                     .padding(4.dp)
             ) {
                 Text(
-                    text = reactionEmoji,
+                    text = if (topReaction.second > 1) {
+                        "${topReaction.first.symbol} ${topReaction.second}"
+                    } else {
+                        topReaction.first.symbol
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                 )
@@ -1036,7 +1040,10 @@ private fun MemoryGalleryViewerDialog(
                     modifier = Modifier.align(Alignment.TopCenter)
                 ) {
                     val activeSnap = snaps[pagerState.currentPage.coerceIn(0, snaps.lastIndex)]
-                    val activeReaction = KithReactions.displaySymbol(activeSnap.reactionBadge)
+                    val activeReaction = KithReactions.top(
+                        activeSnap.reactions,
+                        activeSnap.reactionBadge
+                    )
                     // Light or very tall images used to sit under this header and hide
                     // the white text. A dark fade above the row keeps the sender, date,
                     // counter and close button readable on any image.
@@ -1081,7 +1088,11 @@ private fun MemoryGalleryViewerDialog(
                                 modifier = Modifier.padding(end = 4.dp)
                             ) {
                                 Text(
-                                    text = activeReaction,
+                                    text = if (activeReaction.second > 1) {
+                                        "${activeReaction.first.symbol} ${activeReaction.second}"
+                                    } else {
+                                        activeReaction.first.symbol
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )

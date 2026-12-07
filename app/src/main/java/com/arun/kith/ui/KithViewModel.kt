@@ -755,9 +755,9 @@ class KithViewModel(
         }
     }
 
-    fun setReactionBadge(snapId: String, badge: String?) {
+    fun setReaction(snapId: String, reactionId: String?) {
         viewModelScope.launch {
-            repository.setReactionBadge(snapId, badge)
+            repository.setReaction(snapId, reactionId)
         }
     }
 

@@ -450,6 +450,18 @@ def build_cases():
         case("reactions: clearing badge allowed", "update", "snaps/s1", "ALLOW", user=BOB,
              existing={**snap_existing, "reactionBadge": "\u2764\uFE0F"},
              data={**snap_existing, "reactionBadge": None}, mocks=bob_ok),
+        case("reactions: own map entry allowed", "update", "snaps/s1", "ALLOW", user=BOB,
+             existing=snap_existing,
+             data={**snap_existing, "reactions": {"uid_bob": "heart"}}, mocks=bob_ok),
+        case("reactions: another uid entry denied", "update", "snaps/s1", "DENY", user=BOB,
+             existing=snap_existing,
+             data={**snap_existing, "reactions": {"uid_alice": "fire"}}, mocks=bob_ok),
+        case("reactions: unknown reaction id denied", "update", "snaps/s1", "DENY", user=BOB,
+             existing=snap_existing,
+             data={**snap_existing, "reactions": {"uid_bob": "shrug"}}, mocks=bob_ok),
+        case("reactions: clearing own map entry allowed", "update", "snaps/s1", "ALLOW", user=BOB,
+             existing={**snap_existing, "reactions": {"uid_bob": "heart"}},
+             data={**snap_existing, "reactions": {}}, mocks=bob_ok),
     ]
 
     return cases

@@ -27,6 +27,7 @@ import com.arun.kith.data.model.Friend
 import com.arun.kith.data.model.FriendGroup
 import com.arun.kith.data.model.FriendStatus
 import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.KithReactions
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.MemoryBubble
 import com.arun.kith.data.model.PipCorner
@@ -105,7 +106,7 @@ interface KithRepository {
     fun hasCachedSnap(snapId: String): Boolean = false
 
     suspend fun markSnapViewed(snapId: String)
-    suspend fun setReactionBadge(snapId: String, badge: String?)
+    suspend fun setReaction(snapId: String, reactionId: String?)
 }
 
 /**
@@ -579,9 +580,15 @@ class InMemoryKithRepository(
         recomputeMemories()
     }
 
-    override suspend fun setReactionBadge(snapId: String, badge: String?) {
+    override suspend fun setReaction(snapId: String, reactionId: String?) {
+        val option = KithReactions.option(reactionId)
         _snaps.update { list ->
-            list.map { if (it.id == snapId) it.copy(reactionBadge = badge) else it }
+            list.map { snap ->
+                if (snap.id != snapId) return@map snap
+                val next = snap.reactions.toMutableMap()
+                if (option == null) next.remove(currentUser.uid) else next[currentUser.uid] = option.id
+                snap.copy(reactions = next, reactionBadge = option?.symbol)
+            }
         }
         recomputeMemories()
     }
@@ -1340,11 +1347,18 @@ class FirebaseKithRepository(
         }
     }
 
-    override suspend fun setReactionBadge(snapId: String, badge: String?) {
+    override suspend fun setReaction(snapId: String, reactionId: String?) {
         if (!isFirebaseConfigured) return
+        val uid = auth.currentUser?.uid ?: return
+        val option = KithReactions.option(reactionId)
         runCatching {
+            val reactionValue: Any = option?.id ?: com.google.firebase.firestore.FieldValue.delete()
+            val legacyValue: Any = option?.symbol ?: com.google.firebase.firestore.FieldValue.delete()
             firestore.collection("snaps").document(snapId)
-                .update("reactionBadge", badge)
+                .update(
+                    com.google.firebase.firestore.FieldPath.of("reactions", uid), reactionValue,
+                    "reactionBadge", legacyValue
+                )
                 .await()
         }
     }
@@ -1492,6 +1506,15 @@ class FirebaseKithRepository(
             createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: 0L,
             driveFileId = doc.getString("driveFileId").orEmpty(),
             viewedByMe = false,
+            reactions = (doc.get("reactions") as? Map<*, *>)
+                ?.entries
+                ?.mapNotNull { entry ->
+                    val key = entry.key as? String ?: return@mapNotNull null
+                    val value = entry.value as? String ?: return@mapNotNull null
+                    key to value
+                }
+                ?.toMap()
+                .orEmpty(),
             reactionBadge = doc.getString("reactionBadge"),
             pipCorner = pipCorner
         )
