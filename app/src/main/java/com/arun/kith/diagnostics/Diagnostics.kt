@@ -105,6 +105,9 @@ object Diagnostics {
 
     fun setUser(uid: String?) {
         userId = uid
+        // A crash queued while signed out becomes uploadable once the account is
+        // allowlisted, so retry the queue at the sign-in boundary.
+        scheduleFlush()
     }
 
     /** Test hook: allows a fresh install against a new Robolectric application. */

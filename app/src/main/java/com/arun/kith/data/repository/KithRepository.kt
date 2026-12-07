@@ -435,6 +435,13 @@ class InMemoryKithRepository(
         if (selectedMembers.isEmpty()) {
             return Result.failure(IllegalArgumentException("Pick at least one friend for the group"))
         }
+        if (selectedMembers.size > KithDomainRules.MAX_GROUP_MEMBERS - 1) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "A group can include up to ${KithDomainRules.MAX_GROUP_MEMBERS - 1} friends"
+                )
+            )
+        }
 
         val group = FriendGroup(
             id = "grp_${UUID.randomUUID().toString().take(8)}",
@@ -468,6 +475,13 @@ class InMemoryKithRepository(
 
         if (resolvedRecipients.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one active friend or group"))
+        }
+        if (resolvedRecipients.size > KithDomainRules.MAX_RECIPIENTS) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Pick up to ${KithDomainRules.MAX_RECIPIENTS} friends per snap"
+                )
+            )
         }
         val activeUids = _friends.value
             .filter { it.status == FriendStatus.ACTIVE }
@@ -807,12 +821,14 @@ class FirebaseKithRepository(
         val code = CodeAllocator.allocate(prefix = "JOIN-") { candidate ->
             firestore.collection("invites").document(candidate).get().await().exists()
         }
+        val now = System.currentTimeMillis()
         firestore.collection("invites").document(code).set(
             mapOf(
                 "createdByUid" to user.uid,
                 "createdByName" to user.displayName,
                 "used" to false,
-                "createdAtEpochMs" to System.currentTimeMillis()
+                "createdAtEpochMs" to now,
+                "expiresAtEpochMs" to now + KithDomainRules.INVITE_VALIDITY_MS
             )
         ).await()
         code
@@ -831,6 +847,8 @@ class FirebaseKithRepository(
             val inviteSnap = transaction.get(inviteRef)
             check(inviteSnap.exists()) { "Invite code not found" }
             check(inviteSnap.getBoolean("used") == false) { "Invite code has already been used" }
+            val expiresAt = inviteSnap.getLong("expiresAtEpochMs")
+            check(expiresAt == null || now < expiresAt) { "Invite code has expired" }
             val inviter = inviteSnap.getString("createdByUid").orEmpty()
 
             transaction.update(
@@ -1053,12 +1071,16 @@ class FirebaseKithRepository(
         check(isFirebaseConfigured) { "Firebase is not configured yet" }
         val uid = auth.currentUser?.uid ?: error("Not signed in")
         val cleanName = KithDomainRules.sanitizeGroupName(name)
+        val members = (listOf(uid) + memberUids).distinct()
+        require(members.size <= KithDomainRules.MAX_GROUP_MEMBERS) {
+            "A group can include up to ${KithDomainRules.MAX_GROUP_MEMBERS - 1} friends"
+        }
         val docRef = firestore.collection("groups").document()
         val now = System.currentTimeMillis()
         val group = FriendGroup(
             id = docRef.id,
             name = cleanName,
-            memberUids = (listOf(uid) + memberUids).distinct(),
+            memberUids = members,
             createdByUid = uid,
             createdAtEpochMs = now
         )
@@ -1092,6 +1114,9 @@ class FirebaseKithRepository(
         val resolvedRecipients = (resolvedGroup?.memberUids?.filter { it != user.uid } ?: recipientFriendUids)
             .distinct()
         require(resolvedRecipients.isNotEmpty()) { "Pick at least one recipient" }
+        require(resolvedRecipients.size <= KithDomainRules.MAX_RECIPIENTS) {
+            "Pick up to ${KithDomainRules.MAX_RECIPIENTS} friends per snap"
+        }
         val acceptedUids = _friends.value
             .filter { it.status == FriendStatus.ACTIVE }
             .map { it.uid }

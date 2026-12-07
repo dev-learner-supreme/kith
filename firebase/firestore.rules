@@ -15,71 +15,170 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/allowlist/$(callerEmail()));
     }
 
+    function validText(value, maxChars) {
+      return value is string && value.size() <= maxChars;
+    }
+
+    function optionalText(value, maxChars) {
+      return value == null || validText(value, maxChars);
+    }
+
+    function validFriendCode(value) {
+      return value is string && value.matches('^KITH-[A-HJ-NP-Z2-9]{6}$');
+    }
+
+    function validInviteCode(value) {
+      return value is string && value.matches('^JOIN-[A-HJ-NP-Z2-9]{6}$');
+    }
+
+    function validUid(value) {
+      return value is string && value.size() >= 1 && value.size() <= 128;
+    }
+
+    function friendPath(ownerUid, friendUid) {
+      return /databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid);
+    }
+
+    // One document access per lookup: `get()` is null for a missing document.
     function isActiveFriend(ownerUid, friendUid) {
-      return exists(/databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid)) &&
-        get(/databases/$(database)/documents/users/$(ownerUid)/friends/$(friendUid)).data.status == 'ACTIVE';
+      let friend = get(friendPath(ownerUid, friendUid));
+      return friend != null && friend.data.status == 'ACTIVE';
     }
 
     function hasPeerFriendStatus(ownerUid, peerUid, statuses) {
-      return exists(/databases/$(database)/documents/users/$(ownerUid)/friends/$(peerUid)) &&
-        get(/databases/$(database)/documents/users/$(ownerUid)/friends/$(peerUid)).data.status in statuses;
+      let peer = get(friendPath(ownerUid, peerUid));
+      return peer != null && peer.data.status in statuses;
+    }
+
+    function isFriendOrSelf(ownerUid, memberUid) {
+      return memberUid == ownerUid || isActiveFriend(ownerUid, memberUid);
+    }
+
+    function inviteMatches(ownerUid, peerUid, code) {
+      let invite = get(/databases/$(database)/documents/invites/$(code));
+      return invite != null &&
+        invite.data.used == true &&
+        (
+          (invite.data.createdByUid == ownerUid && invite.data.usedByUid == peerUid) ||
+          (invite.data.createdByUid == peerUid && invite.data.usedByUid == ownerUid)
+        );
     }
 
     function isInvitePair(ownerUid, peerUid) {
-      return request.resource.data.inviteCode is string &&
-        exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)) &&
-        get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == true &&
-        (
-          (get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.createdByUid == ownerUid &&
-           get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == peerUid) ||
-          (get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.createdByUid == peerUid &&
-           get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == ownerUid)
-        );
+      return validInviteCode(request.resource.data.inviteCode) &&
+        inviteMatches(ownerUid, peerUid, request.resource.data.inviteCode);
     }
 
     // Invite-only gate:
     // - Founding users exist in allowlist/{email}
     // - Any new user can self-add their email ONLY in the same atomic batch that redeems
     //   an unused invites/{code} doc issued by an existing member.
+    // - Invited members may issue further invites (friend-to-friend growth).
     match /allowlist/{email} {
-      allow read: if isSignedIn() && callerEmail() == email;
+      allow get: if isSignedIn() && callerEmail() == email;
+      allow list: if false;
       allow create: if isSignedIn() &&
         callerEmail() == email &&
-        request.resource.data.inviteCode is string &&
+        email == email.lower() &&
+        request.resource.data.keys().hasAll(['inviteCode', 'invitedByUid', 'joinedAtEpochMs']) &&
+        request.resource.data.keys().hasOnly(['inviteCode', 'invitedByUid', 'joinedAtEpochMs']) &&
+        validInviteCode(request.resource.data.inviteCode) &&
+        exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)) &&
         get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == false &&
+        (
+          !('expiresAtEpochMs' in get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data) ||
+          request.time.toMillis() < get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.expiresAtEpochMs
+        ) &&
         getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.used == true &&
-        getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == request.auth.uid;
+        getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.usedByUid == request.auth.uid &&
+        request.resource.data.invitedByUid == get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.createdByUid &&
+        request.resource.data.joinedAtEpochMs is int &&
+        request.resource.data.joinedAtEpochMs > 0;
       allow update, delete: if false;
     }
 
-    // Single-use app invite codes issued by existing members.
-    // `list` is denied so callers cannot enumerate valid codes.
+    // Single-use app invite codes issued by allowlisted members.
+    // `list` is denied so callers cannot enumerate valid codes. New codes expire after
+    // 7 days; codes minted by older app versions (no expiry field) still redeem.
     match /invites/{code} {
       allow get: if isSignedIn();
       allow list: if false;
       allow create: if isAllowlisted() &&
+        validInviteCode(code) &&
+        request.resource.data.keys().hasAll([
+          'createdByUid', 'createdByName', 'used', 'createdAtEpochMs', 'expiresAtEpochMs'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'createdByUid', 'createdByName', 'used', 'createdAtEpochMs', 'expiresAtEpochMs'
+        ]) &&
         request.resource.data.createdByUid == request.auth.uid &&
-        request.resource.data.used == false;
+        validText(request.resource.data.createdByName, 80) &&
+        request.resource.data.used == false &&
+        request.resource.data.createdAtEpochMs is int &&
+        request.resource.data.createdAtEpochMs > 0 &&
+        request.resource.data.expiresAtEpochMs is int &&
+        request.resource.data.expiresAtEpochMs > request.resource.data.createdAtEpochMs &&
+        request.resource.data.expiresAtEpochMs <= request.resource.data.createdAtEpochMs + 604800000;
       allow update: if isSignedIn() &&
         resource.data.used == false &&
+        (
+          !('expiresAtEpochMs' in resource.data) ||
+          request.time.toMillis() < resource.data.expiresAtEpochMs
+        ) &&
         request.resource.data.used == true &&
         request.resource.data.usedByUid == request.auth.uid &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedByUid', 'usedAtEpochMs']);
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['used', 'usedByUid', 'usedAtEpochMs']) &&
+        request.resource.data.usedAtEpochMs is int &&
+        request.resource.data.usedAtEpochMs > 0;
       allow delete: if false;
     }
 
-    // Exact code lookup only (cannot list all codes/users).
+    // Exact code lookup only (cannot list all codes/users). A code doc is owned by the
+    // uid inside it, so another member cannot overwrite someone else's entry.
     match /friendCodes/{code} {
       allow get: if isAllowlisted();
       allow list: if false;
-      allow create, update: if isAllowlisted() &&
-        request.resource.data.uid == request.auth.uid;
+      allow create: if isAllowlisted() &&
+        validFriendCode(code) &&
+        request.resource.data.keys().hasOnly(['uid', 'displayName', 'email']) &&
+        request.resource.data.keys().hasAll(['uid', 'displayName', 'email']) &&
+        request.resource.data.uid == request.auth.uid &&
+        validText(request.resource.data.displayName, 80) &&
+        request.resource.data.email == callerEmail();
+      allow update: if isAllowlisted() &&
+        validFriendCode(code) &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['uid', 'displayName', 'email']) &&
+        request.resource.data.keys().hasAll(['uid', 'displayName', 'email']) &&
+        request.resource.data.uid == request.auth.uid &&
+        validText(request.resource.data.displayName, 80) &&
+        request.resource.data.email == callerEmail();
       allow delete: if false;
     }
 
     match /users/{uid} {
-      allow read: if isAllowlisted();
-      allow create, update: if isAllowlisted() && request.auth.uid == uid;
+      // Direct document reads only. `list` is denied so nobody can enumerate accounts.
+      allow get: if isAllowlisted();
+      allow list: if false;
+      allow create: if isAllowlisted() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasAll(['displayName', 'email', 'friendCode', 'driveConnected']) &&
+        request.resource.data.keys().hasOnly(['displayName', 'email', 'friendCode', 'driveConnected']) &&
+        validText(request.resource.data.displayName, 80) &&
+        request.resource.data.email == callerEmail() &&
+        validFriendCode(request.resource.data.friendCode) &&
+        request.resource.data.driveConnected is bool;
+      allow update: if isAllowlisted() &&
+        request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'email', 'friendCode', 'driveConnected', 'driveFolderId']) &&
+        validText(request.resource.data.displayName, 80) &&
+        request.resource.data.email == callerEmail() &&
+        validFriendCode(request.resource.data.friendCode) &&
+        (!('friendCode' in resource.data) || request.resource.data.friendCode == resource.data.friendCode) &&
+        request.resource.data.driveConnected is bool &&
+        optionalText(request.resource.data.get('driveFolderId', null), 300);
       allow delete: if false;
 
       // Friendship needs consent from both sides:
@@ -87,56 +186,192 @@ service cloud.firestore {
       // - Recipient accepts (moving initiator's REQUESTED -> ACTIVE and own PENDING -> ACTIVE) or declines (-> REMOVED).
       // - Invitees auto-connect as ACTIVE on initial creation only when backed by the redeemed invites/{code} doc.
       match /friends/{friendUid} {
+        function validFriendWrite() {
+          let d = request.resource.data;
+          return d.keys().hasAll(['uid', 'displayName', 'email', 'friendCode', 'status', 'updatedAtEpochMs']) &&
+            d.keys().hasOnly(['uid', 'displayName', 'email', 'friendCode', 'status', 'updatedAtEpochMs', 'inviteCode']) &&
+            d.uid == friendUid &&
+            validText(d.displayName, 80) &&
+            validText(d.email, 160) &&
+            validFriendCode(d.friendCode) &&
+            d.status in ['ACTIVE', 'REQUESTED', 'PENDING', 'REMOVED'] &&
+            validUid(d.uid) &&
+            d.updatedAtEpochMs is int &&
+            d.updatedAtEpochMs > 0 &&
+            (!('inviteCode' in d) || validInviteCode(d.inviteCode));
+        }
+
         allow get: if isAllowlisted() &&
           (request.auth.uid == uid || request.auth.uid == friendUid);
         allow list: if isAllowlisted() && request.auth.uid == uid;
 
-        allow create: if isAllowlisted() && (
-          (request.auth.uid == uid && (
-            request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
-            (request.resource.data.status == 'ACTIVE' && (
-              hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']) ||
-              isInvitePair(uid, friendUid)
+        allow create: if isAllowlisted() &&
+          validFriendWrite() &&
+          (
+            (request.auth.uid == uid && (
+              request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
+              (request.resource.data.status == 'ACTIVE' && (
+                hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']) ||
+                isInvitePair(uid, friendUid)
+              ))
+            )) ||
+            (request.auth.uid == friendUid && (
+              request.resource.data.status == 'PENDING' ||
+              (request.resource.data.status == 'ACTIVE' && isInvitePair(uid, friendUid))
             ))
-          )) ||
-          (request.auth.uid == friendUid && (
-            request.resource.data.status == 'PENDING' ||
-            (request.resource.data.status == 'ACTIVE' && isInvitePair(uid, friendUid))
-          ))
-        );
+          );
 
-        allow update: if isAllowlisted() && (
-          (request.auth.uid == uid && (
-            request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
-            (request.resource.data.status == 'ACTIVE' &&
-              hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']))
-          )) ||
-          (request.auth.uid == friendUid && (
-            (resource.data.status == 'REQUESTED' &&
-              request.resource.data.status in ['ACTIVE', 'REMOVED']) ||
-            (resource.data.status == 'PENDING' &&
-              request.resource.data.status == 'PENDING') ||
-            (resource.data.status == 'REMOVED' &&
-              request.resource.data.status == 'PENDING')
-          ))
-        );
+        allow update: if isAllowlisted() &&
+          validFriendWrite() &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'displayName', 'email', 'friendCode', 'updatedAtEpochMs']) &&
+          (
+            (request.auth.uid == uid && (
+              request.resource.data.status in ['REQUESTED', 'REMOVED'] ||
+              (request.resource.data.status == 'ACTIVE' &&
+                hasPeerFriendStatus(friendUid, uid, ['REQUESTED', 'ACTIVE']))
+            )) ||
+            (request.auth.uid == friendUid && (
+              (resource.data.status == 'REQUESTED' &&
+                request.resource.data.status in ['ACTIVE', 'REMOVED']) ||
+              (resource.data.status == 'PENDING' &&
+                request.resource.data.status == 'PENDING') ||
+              (resource.data.status == 'REMOVED' &&
+                request.resource.data.status == 'PENDING')
+            ))
+          );
 
         allow delete: if false;
       }
     }
 
     match /groups/{groupId} {
+      function validMembers(memberUids, uid) {
+        return memberUids is list &&
+          memberUids.size() >= 2 &&
+          memberUids.size() <= 8 &&
+          memberUids[0] is string &&
+          (memberUids.size() < 2 || memberUids[1] is string) &&
+          (memberUids.size() < 3 || memberUids[2] is string) &&
+          (memberUids.size() < 4 || memberUids[3] is string) &&
+          (memberUids.size() < 5 || memberUids[4] is string) &&
+          (memberUids.size() < 6 || memberUids[5] is string) &&
+          (memberUids.size() < 7 || memberUids[6] is string) &&
+          (memberUids.size() < 8 || memberUids[7] is string) &&
+          isFriendOrSelf(uid, memberUids[0]) &&
+          (memberUids.size() < 2 || isFriendOrSelf(uid, memberUids[1])) &&
+          (memberUids.size() < 3 || isFriendOrSelf(uid, memberUids[2])) &&
+          (memberUids.size() < 4 || isFriendOrSelf(uid, memberUids[3])) &&
+          (memberUids.size() < 5 || isFriendOrSelf(uid, memberUids[4])) &&
+          (memberUids.size() < 6 || isFriendOrSelf(uid, memberUids[5])) &&
+          (memberUids.size() < 7 || isFriendOrSelf(uid, memberUids[6])) &&
+          (memberUids.size() < 8 || isFriendOrSelf(uid, memberUids[7]));
+      }
+
       allow read: if isAllowlisted() && request.auth.uid in resource.data.memberUids;
       allow create: if isAllowlisted() &&
+        request.resource.data.keys().hasAll(['name', 'memberUids', 'createdByUid', 'createdAtEpochMs']) &&
+        request.resource.data.keys().hasOnly(['name', 'memberUids', 'createdByUid', 'createdAtEpochMs']) &&
         request.resource.data.createdByUid == request.auth.uid &&
-        request.auth.uid in request.resource.data.memberUids;
+        request.auth.uid in request.resource.data.memberUids &&
+        validText(request.resource.data.name, 28) &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.createdAtEpochMs is int &&
+        request.resource.data.createdAtEpochMs > 0 &&
+        validMembers(request.resource.data.memberUids, request.auth.uid);
+      // Only the creator may edit a group, and every member must still be an active friend.
       allow update: if isAllowlisted() &&
-        request.auth.uid in resource.data.memberUids;
+        resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['name', 'memberUids', 'createdByUid', 'createdAtEpochMs']) &&
+        request.resource.data.createdByUid == resource.data.createdByUid &&
+        request.resource.data.createdAtEpochMs == resource.data.createdAtEpochMs &&
+        request.auth.uid in request.resource.data.memberUids &&
+        validText(request.resource.data.name, 28) &&
+        request.resource.data.name.size() > 0 &&
+        validMembers(request.resource.data.memberUids, request.auth.uid);
       allow delete: if isAllowlisted() &&
         resource.data.createdByUid == request.auth.uid;
     }
 
     match /snaps/{snapId} {
+      function recipientsAreStrings(recipients) {
+        return recipients[0] is string &&
+          (recipients.size() < 2 || recipients[1] is string) &&
+          (recipients.size() < 3 || recipients[2] is string) &&
+          (recipients.size() < 4 || recipients[3] is string) &&
+          (recipients.size() < 5 || recipients[4] is string) &&
+          (recipients.size() < 6 || recipients[5] is string) &&
+          (recipients.size() < 7 || recipients[6] is string) &&
+          (recipients.size() < 8 || recipients[7] is string);
+      }
+
+      // One document access per recipient; capped at 8 so a write stays under the
+      // 10 document-access limit.
+      function recipientsAreActiveFriends(uid, recipients) {
+        return isActiveFriend(uid, recipients[0]) &&
+          (recipients.size() < 2 || isActiveFriend(uid, recipients[1])) &&
+          (recipients.size() < 3 || isActiveFriend(uid, recipients[2])) &&
+          (recipients.size() < 4 || isActiveFriend(uid, recipients[3])) &&
+          (recipients.size() < 5 || isActiveFriend(uid, recipients[4])) &&
+          (recipients.size() < 6 || isActiveFriend(uid, recipients[5])) &&
+          (recipients.size() < 7 || isActiveFriend(uid, recipients[6])) &&
+          (recipients.size() < 8 || isActiveFriend(uid, recipients[7]));
+      }
+
+      function groupAllows(uid, recipients, groupId) {
+        let group = get(/databases/$(database)/documents/groups/$(groupId));
+        return group != null &&
+          uid in group.data.memberUids &&
+          recipients.toSet().hasOnly(group.data.memberUids.toSet());
+      }
+
+      function validSnapFields() {
+        let d = request.resource.data;
+        return d.keys().hasAll([
+            'senderUid', 'senderName', 'recipientUids', 'groupId', 'groupName',
+            'mediaType', 'captionFont', 'captionBold', 'captionItalic',
+            'captionUnderline', 'captionGlow', 'captionX', 'captionY',
+            'captionScale', 'captionRotation', 'captionColorArgb', 'durationMs',
+            'driveFileId', 'createdAtEpochMs', 'pipCorner'
+          ]) &&
+          d.keys().hasOnly([
+            'senderUid', 'senderName', 'recipientUids', 'groupId', 'groupName',
+            'mediaType', 'captionFont', 'captionBold', 'captionItalic',
+            'captionUnderline', 'captionGlow', 'captionX', 'captionY',
+            'captionScale', 'captionRotation', 'captionColorArgb', 'durationMs',
+            'driveFileId', 'createdAtEpochMs', 'pipCorner'
+          ]) &&
+          d.senderUid == request.auth.uid &&
+          validText(d.senderName, 80) &&
+          d.recipientUids is list &&
+          d.recipientUids.size() >= 1 &&
+          d.recipientUids.size() <= 8 &&
+          !(request.auth.uid in d.recipientUids) &&
+          recipientsAreStrings(d.recipientUids) &&
+          optionalText(d.groupId, 100) &&
+          optionalText(d.groupName, 80) &&
+          d.mediaType in ['DUAL_PHOTO', 'VIDEO_PIP'] &&
+          d.pipCorner in ['TOP_LEFT', 'TOP_RIGHT'] &&
+          d.captionFont in ['BLUSH', 'BUBBLE', 'SCRIPT', 'ROUNDED', 'CLASSIC', 'CLEAN', 'TYPE'] &&
+          d.captionBold is bool &&
+          d.captionItalic is bool &&
+          d.captionUnderline is bool &&
+          d.captionGlow is bool &&
+          d.captionX is number && d.captionX >= 0.04 && d.captionX <= 0.96 &&
+          d.captionY is number && d.captionY >= 0.04 && d.captionY <= 0.96 &&
+          d.captionScale is number && d.captionScale >= 0.6 && d.captionScale <= 2.2 &&
+          d.captionRotation is number && d.captionRotation >= 0 && d.captionRotation <= 360 &&
+          d.captionColorArgb is int &&
+          d.durationMs is int && d.durationMs >= 0 && d.durationMs <= 3000 &&
+          validText(d.driveFileId, 300) &&
+          d.createdAtEpochMs is int && d.createdAtEpochMs > 0 &&
+          (
+            (d.groupId == null && recipientsAreActiveFriends(request.auth.uid, d.recipientUids)) ||
+            (d.groupId != null && groupAllows(request.auth.uid, d.recipientUids, d.groupId))
+          );
+      }
+
       allow get: if isAllowlisted() && (
         resource.data.senderUid == request.auth.uid ||
         (request.auth.uid in resource.data.recipientUids &&
@@ -150,52 +385,90 @@ service cloud.firestore {
         request.auth.uid in resource.data.recipientUids
       );
 
-      allow create: if isAllowlisted() &&
-        request.resource.data.senderUid == request.auth.uid &&
-        request.resource.data.durationMs >= 0 &&
-        request.resource.data.durationMs <= 3000;
+      allow create: if isAllowlisted() && validSnapFields();
 
       // Only allow updating reactionBadge by a recipient (zero chat messages).
       allow update: if isAllowlisted() &&
         request.auth.uid in resource.data.recipientUids &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactionBadge']);
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactionBadge']) &&
+        (
+          request.resource.data.reactionBadge == null ||
+          (request.resource.data.reactionBadge is string &&
+            request.resource.data.reactionBadge.size() <= 16)
+        );
 
       allow delete: if false;
 
       match /keys/{recipientUid} {
+        function validEnvelope() {
+          let d = request.resource.data;
+          return d.keys().hasAll([
+              'wrappedCekBase64', 'cekIvBase64', 'kdfSaltBase64',
+              'kdfIterations', 'keyVersion'
+            ]) &&
+            d.keys().hasOnly([
+              'wrappedCekBase64', 'cekIvBase64', 'kdfSaltBase64',
+              'kdfIterations', 'keyVersion'
+            ]) &&
+            validText(d.wrappedCekBase64, 4096) &&
+            validText(d.cekIvBase64, 256) &&
+            validText(d.kdfSaltBase64, 256) &&
+            d.kdfIterations is int && d.kdfIterations >= 1000 && d.kdfIterations <= 1000000 &&
+            d.keyVersion is int && d.keyVersion >= 1 && d.keyVersion <= 10;
+        }
+
+        function pendingParentSnap() {
+          return getAfter(/databases/$(database)/documents/snaps/$(snapId));
+        }
+
         allow read: if isAllowlisted() && request.auth.uid == recipientUid;
         // `sendSnap()` creates `snaps/{snapId}` and `keys/{recipientUid}` in the same WriteBatch,
-        // so `existsAfter`/`getAfter` is required to read the pending parent snap document.
-        allow create: if isAllowlisted() && (
-          (exists(/databases/$(database)/documents/snaps/$(snapId)) &&
-           get(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid) ||
-          (existsAfter(/databases/$(database)/documents/snaps/$(snapId)) &&
-           getAfter(/databases/$(database)/documents/snaps/$(snapId)).data.senderUid == request.auth.uid)
-        );
+        // so `getAfter` is required to read the pending parent snap document.
+        allow create: if isAllowlisted() &&
+          validEnvelope() &&
+          recipientUid in pendingParentSnap().data.recipientUids &&
+          pendingParentSnap().data.senderUid == request.auth.uid;
         allow update: if isAllowlisted() &&
           request.auth.uid == recipientUid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedAtEpochMs']);
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedAtEpochMs']) &&
+          request.resource.data.viewedAtEpochMs is int &&
+          request.resource.data.viewedAtEpochMs > 0;
         allow delete: if false;
       }
     }
 
-    // Crash and error reports. Create-only: a signed-in user may file a report
-    // carrying their own uid, and a signed-out crash may file one with a null
-    // uid. Nobody can read the collection back from the app.
+    // Crash and error reports. Create-only, allowlisted users only: reports queued
+    // before sign-in are uploaded after the account is allowlisted. Anonymous writes
+    // are no longer possible, which closes the easiest write-spam vector.
     match /diagnostics/{reportId} {
-      allow create: if request.resource.data.keys().hasAll([
-          'schemaVersion', 'kind', 'stackTrace', 'appVersion',
-          'versionCode', 'androidSdk', 'installId', 'sessionId', 'createdAtEpochMs'
+      allow create: if isSignedIn() &&
+        isAllowlisted() &&
+        request.resource.data.keys().hasAll([
+          'schemaVersion', 'kind', 'exceptionType', 'message', 'stackTrace',
+          'thread', 'appVersion', 'versionCode', 'buildType', 'androidSdk',
+          'device', 'locale', 'uid', 'installId', 'sessionId', 'breadcrumbs',
+          'createdAtEpochMs'
         ]) &&
+        request.resource.data.keys().size() <= 24 &&
         request.resource.data.kind in ['crash', 'error'] &&
         request.resource.data.schemaVersion == 1 &&
-        request.resource.data.createdAtEpochMs is int &&
+        validText(request.resource.data.exceptionType, 300) &&
+        validText(request.resource.data.message, 500) &&
         request.resource.data.stackTrace is string &&
         request.resource.data.stackTrace.size() <= 20000 &&
-        (
-          (request.auth == null && request.resource.data.uid == null) ||
-          (request.auth != null && request.resource.data.uid == request.auth.uid)
-        );
+        validText(request.resource.data.thread, 120) &&
+        validText(request.resource.data.appVersion, 40) &&
+        request.resource.data.versionCode is int &&
+        validText(request.resource.data.buildType, 20) &&
+        request.resource.data.androidSdk is int &&
+        validText(request.resource.data.device, 160) &&
+        validText(request.resource.data.locale, 35) &&
+        (request.resource.data.uid == null || request.resource.data.uid == request.auth.uid) &&
+        validText(request.resource.data.installId, 128) &&
+        validText(request.resource.data.sessionId, 128) &&
+        request.resource.data.breadcrumbs is list &&
+        request.resource.data.breadcrumbs.size() <= 40 &&
+        request.resource.data.createdAtEpochMs is int;
       allow read, update, delete: if false;
     }
 

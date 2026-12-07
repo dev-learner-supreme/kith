@@ -39,6 +39,28 @@ sha256sum app/build/outputs/apk/release/app-release.apk
 
 The certificate SHA-256 must match the fingerprint above.
 
+## Firestore rules
+
+Rules are tested against the Firebase Rules API before every deploy. The test
+runner needs no emulator and no npm packages, only an owner account:
+
+```bash
+python3 firebase/rules_tests.py --project kith-arun \
+  --account arunraobalappa@gmail.com
+```
+
+Deploy them with:
+
+```bash
+cd firebase
+firebase deploy --only firestore:rules --project kith-arun
+```
+
+If the Firebase CLI's pre-deploy check fails with HTTP 403 on
+`projects.test` (a quota-project permission issue), create a ruleset and
+patch the `cloud.firestore` release through the Rules API with the same
+access token; `firebase/rules_tests.py` already shows the request shape.
+
 ## App Check before testers install
 
 Kith is distributed outside Google Play, so the default Play Integrity policy
