@@ -32,6 +32,30 @@ class KithDomainAndRepositoryTest {
     }
 
     @Test
+    fun sendSnap_rejectsMoreThanEightRecipients() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+
+        val res = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(32) { 1 },
+            reactionBytes = null,
+            caption = "Too many",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = (1..9).map { "uid_$it" },
+            groupId = null
+        )
+
+        assertThat(res.isFailure).isTrue()
+        assertThat(res.exceptionOrNull()?.message).contains("up to 8 friends")
+    }
+
+    @Test
     fun captionInput_preservesTypedSpaces_butSendNormalizationTrimsEdges() {
         assertThat(KithDomainRules.sanitizeCaptionInput("looking ")).isEqualTo("looking ")
         assertThat(KithDomainRules.sanitizeCaptionInput("looking good "))

@@ -182,6 +182,13 @@ object KithDomainRules {
     const val MAX_CAPTION_LENGTH = 120
     const val MAX_GROUP_NAME_LENGTH = 28
 
+    /** Matches the Firestore rule cap that keeps a write under the 10-access limit. */
+    const val MAX_RECIPIENTS = 8
+    const val MAX_GROUP_MEMBERS = 8
+
+    /** Invites stay redeemable for one week, matching the Firestore rule. */
+    const val INVITE_VALIDITY_MS = 7L * 24 * 60 * 60 * 1000
+
     fun clampVideoDurationMs(durationMs: Long): Long {
         return durationMs.coerceIn(0L, MAX_VIDEO_DURATION_MS)
     }

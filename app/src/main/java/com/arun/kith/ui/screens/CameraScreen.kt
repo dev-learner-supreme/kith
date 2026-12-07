@@ -1207,7 +1207,7 @@ fun CameraScreen(
                                         selectedGroupId = null
                                         if (checked) {
                                             selectedFriends.remove(friend.uid)
-                                        } else {
+                                        } else if (selectedFriends.size < KithDomainRules.MAX_RECIPIENTS) {
                                             selectedFriends.add(friend.uid)
                                         }
                                     }
@@ -1223,12 +1223,13 @@ fun CameraScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
                                         checked = checked,
-                                        enabled = friend.hasPassphraseConfigured,
+                                        enabled = friend.hasPassphraseConfigured &&
+                                            (checked || selectedFriends.size < KithDomainRules.MAX_RECIPIENTS),
                                         onCheckedChange = {
                                             selectedGroupId = null
                                             if (checked) {
                                                 selectedFriends.remove(friend.uid)
-                                            } else {
+                                            } else if (selectedFriends.size < KithDomainRules.MAX_RECIPIENTS) {
                                                 selectedFriends.add(friend.uid)
                                             }
                                         }

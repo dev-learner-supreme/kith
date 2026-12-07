@@ -1901,14 +1901,24 @@ private fun CreateGroupDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clickable {
-                                    if (checked) selectedIds.remove(friend.uid) else selectedIds.add(friend.uid)
+                                    if (checked) {
+                                        selectedIds.remove(friend.uid)
+                                    } else if (selectedIds.size < KithDomainRules.MAX_GROUP_MEMBERS - 1) {
+                                        selectedIds.add(friend.uid)
+                                    }
                                 },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
                                 checked = checked,
+                                enabled = checked ||
+                                    selectedIds.size < KithDomainRules.MAX_GROUP_MEMBERS - 1,
                                 onCheckedChange = {
-                                    if (checked) selectedIds.remove(friend.uid) else selectedIds.add(friend.uid)
+                                    if (checked) {
+                                        selectedIds.remove(friend.uid)
+                                    } else if (selectedIds.size < KithDomainRules.MAX_GROUP_MEMBERS - 1) {
+                                        selectedIds.add(friend.uid)
+                                    }
                                 }
                             )
                             Text(friend.displayName)
