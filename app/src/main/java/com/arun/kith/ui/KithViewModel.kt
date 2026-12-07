@@ -346,6 +346,10 @@ class KithViewModel(
         }
     }
 
+    fun refreshInbox() {
+        viewModelScope.launch { repository.refreshIncomingSnaps() }
+    }
+
     fun retrySync() {
         repository.retrySync()
     }

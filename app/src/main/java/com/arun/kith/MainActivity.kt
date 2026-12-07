@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +66,7 @@ import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -88,6 +90,8 @@ import com.arun.kith.ui.theme.PaletteStyle
 import com.arun.kith.ui.theme.ThemePreferences
 
 class MainActivity : ComponentActivity() {
+    private val inboxOpenRequests = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -100,13 +104,23 @@ class MainActivity : ComponentActivity() {
         } else {
             app.repository
         }
-        val openInboxFromNotification = intent.getBooleanExtra(KithNotifications.EXTRA_OPEN_INBOX, false)
+        if (intent.getBooleanExtra(KithNotifications.EXTRA_OPEN_INBOX, false)) {
+            inboxOpenRequests.intValue = 1
+        }
         setContent {
             KithRoot(
                 repository = repo,
                 themePreferences = themePrefs,
-                openInboxRequest = openInboxFromNotification
+                openInboxRequest = inboxOpenRequests.intValue
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(KithNotifications.EXTRA_OPEN_INBOX, false)) {
+            inboxOpenRequests.intValue += 1
         }
     }
 }
@@ -119,7 +133,7 @@ fun KithRoot(
     forcedAppearanceMode: AppearanceMode? = null,
     forcedPaletteStyle: PaletteStyle? = null,
     forcedImeVisible: Boolean? = null,
-    openInboxRequest: Boolean = false
+    openInboxRequest: Int = 0
 ) {
     val context = LocalContext.current
     val cameraPreferences = remember(context) { CameraPreferences(context) }
@@ -166,8 +180,11 @@ fun KithRoot(
         }
     }
     LaunchedEffect(authState, openInboxRequest) {
-        if (openInboxRequest && authState is AuthState.Ready) {
+        if (openInboxRequest > 0 && authState is AuthState.Ready) {
             viewModel.selectTab(KithTab.INBOX)
+            // The listener may still be attaching on a cold start. Fetch once so
+            // the notification tap lands on a populated inbox, not an empty state.
+            viewModel.refreshInbox()
         }
     }
 

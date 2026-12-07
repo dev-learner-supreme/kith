@@ -104,6 +104,9 @@ interface KithRepository {
 
     fun hasCachedSnap(snapId: String): Boolean = false
 
+    /** One-shot inbox fetch used when a notification opens the app. */
+    suspend fun refreshIncomingSnaps() = Unit
+
     suspend fun markSnapViewed(snapId: String)
     suspend fun setReactionBadge(snapId: String, badge: String?)
 }
@@ -1440,6 +1443,24 @@ class FirebaseKithRepository(
                 }
         }
         return { registration.remove() }
+    }
+
+    override suspend fun refreshIncomingSnaps() = withContext(Dispatchers.IO) {
+        if (!isFirebaseConfigured) return@withContext
+        if (_authState.value !is AuthState.Ready) return@withContext
+        val uid = auth.currentUser?.uid ?: return@withContext
+        if (listeningUid == null) attachListeners(uid)
+        runCatching {
+            val snapshot = firestore.collection("snaps")
+                .whereArrayContains("recipientUids", uid)
+                .get()
+                .await()
+            rawIncomingSnaps = snapshot.documents.mapNotNull { parseSnapDoc(it) }
+            mergeAndRecomputeSnaps(uid)
+            syncIncomingViewedState(uid, rawIncomingSnaps)
+        }.onFailure { err ->
+            Diagnostics.recordCaughtError("inbox-refresh", err)
+        }
     }
 
     private fun maybeNotifyNewSnaps(uid: String) {
