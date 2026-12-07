@@ -512,6 +512,7 @@ fun KithRoot(
                                 viewModel.downloadUpdate(context, manifest)
                             },
                             onSignOut = viewModel::signOut,
+                            onExportMemories = viewModel::exportMemories,
                             onSetHapticsEnabled = viewModel::setHapticsEnabled,
                             tileStates = uiState.bubbleTileStates,
                             thumbnailLookup = viewModel::getMemoryThumbnail,
