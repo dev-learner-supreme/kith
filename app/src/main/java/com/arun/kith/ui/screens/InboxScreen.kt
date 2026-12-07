@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,6 +77,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.KithReactions
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
@@ -98,7 +101,7 @@ fun InboxScreen(
     onOpenSnap: (String) -> Unit,
     onCloseSnap: () -> Unit,
     onRetryDecrypt: (String) -> Unit,
-    onSnapBack: (friendUid: String) -> Unit,
+    onSnapBack: (friendUid: String, preloadedCaption: String?) -> Unit,
     onSetReaction: (snapId: String, badge: String?) -> Unit,
     onFindFriends: () -> Unit = {}
 ) {
@@ -169,7 +172,9 @@ fun InboxScreen(
             isDecoding = isDecodingSnap,
             onDismiss = onCloseSnap,
             onRetryDecrypt = onRetryDecrypt,
-            onSnapBack = { onSnapBack(activeSnap.senderUid) },
+            onSnapBack = { preloadedEmoji ->
+                onSnapBack(activeSnap.senderUid, preloadedEmoji)
+            },
             onSelectReaction = { badge -> onSetReaction(activeSnap.id, badge) }
         )
     }
@@ -273,6 +278,20 @@ private fun SnapInboxCard(
                 }
             }
 
+            val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
+            if (reactionEmoji != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = reactionEmoji,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -315,13 +334,14 @@ private fun SnapViewerDialog(
     isDecoding: Boolean,
     onDismiss: () -> Unit,
     onRetryDecrypt: (String) -> Unit,
-    onSnapBack: () -> Unit,
+    onSnapBack: (preloadedEmoji: String?) -> Unit,
     onSelectReaction: (String?) -> Unit
 ) {
     var hideOverlays by remember { mutableStateOf(false) }
     var passphrasePrompt by remember { mutableStateOf("") }
     val haptics = rememberKithHaptics()
-    val reactionTags = listOf("Love", "Fire", "Haha", "100")
+    val reactionOptions = KithReactions.curated
+    val selectedReaction = KithReactions.displaySymbol(snap.reactionBadge)
     val displayCaption = (decodeResult as? SnapDecodeResult.Ready)?.caption
         ?.takeIf { it.isNotBlank() }
         ?: snap.caption
@@ -433,7 +453,7 @@ private fun SnapViewerDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = snap.senderName,
                                 style = MaterialTheme.typography.titleMedium,
@@ -444,6 +464,19 @@ private fun SnapViewerDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (isOwnSnap && selectedReaction != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.padding(end = 4.dp)
+                            ) {
+                                Text(
+                                    text = selectedReaction,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close")
@@ -463,14 +496,23 @@ private fun SnapViewerDialog(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                reactionTags.forEach { tag ->
+                                reactionOptions.forEach { option ->
+                                    val selected = KithReactions.matches(snap.reactionBadge, option)
                                     FilterChip(
-                                        selected = snap.reactionBadge == tag,
+                                        selected = selected,
                                         onClick = {
                                             haptics.selection()
-                                            onSelectReaction(if (snap.reactionBadge == tag) null else tag)
+                                            onSelectReaction(if (selected) null else option.symbol)
                                         },
-                                        label = { Text(tag) }
+                                        label = {
+                                            Text(
+                                                text = option.symbol,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                        },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = option.label
+                                        }
                                     )
                                 }
                             }
@@ -478,7 +520,7 @@ private fun SnapViewerDialog(
                             Button(
                                 onClick = {
                                     haptics.selection()
-                                    onSnapBack()
+                                    onSnapBack(selectedReaction)
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -487,6 +529,13 @@ private fun SnapViewerDialog(
                                 Icon(Icons.Rounded.CameraAlt, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Snap Back to ${snap.senderName}")
+                                if (selectedReaction != null) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = selectedReaction,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
                             }
                         }
                     }

@@ -138,6 +138,45 @@ sealed interface SnapDecodeResult {
     data class Error(val message: String) : SnapDecodeResult
 }
 
+data class KithReactionOption(
+    val id: String,
+    val label: String,
+    val symbol: String
+)
+
+object KithReactions {
+    val curated: List<KithReactionOption> = listOf(
+        KithReactionOption(id = "heart", label = "Heart", symbol = "\u2764\uFE0F"),
+        KithReactionOption(id = "fire", label = "Fire", symbol = "\uD83D\uDD25"),
+        KithReactionOption(id = "haha", label = "Laughing", symbol = "\uD83D\uDE02"),
+        KithReactionOption(id = "hundred", label = "100", symbol = "\uD83D\uDCAF"),
+        KithReactionOption(id = "heart_eyes", label = "Heart Eyes", symbol = "\uD83D\uDE0D"),
+        KithReactionOption(id = "clap", label = "Clap", symbol = "\uD83D\uDC4F")
+    )
+
+    private val legacyAliases: Map<String, String> = mapOf(
+        "love" to "\u2764\uFE0F",
+        "heart" to "\u2764\uFE0F",
+        "fire" to "\uD83D\uDD25",
+        "haha" to "\uD83D\uDE02",
+        "laughing" to "\uD83D\uDE02",
+        "100" to "\uD83D\uDCAF",
+        "hundred" to "\uD83D\uDCAF",
+        "heart eyes" to "\uD83D\uDE0D",
+        "clap" to "\uD83D\uDC4F"
+    )
+
+    fun displaySymbol(rawBadge: String?): String? {
+        val trimmed = rawBadge?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return legacyAliases[trimmed.lowercase()] ?: trimmed
+    }
+
+    fun matches(currentBadge: String?, option: KithReactionOption): Boolean {
+        val normalized = displaySymbol(currentBadge) ?: return false
+        return normalized == option.symbol
+    }
+}
+
 object KithDomainRules {
     const val MAX_VIDEO_DURATION_MS = 3_000L
     const val MAX_CAPTION_LENGTH = 120

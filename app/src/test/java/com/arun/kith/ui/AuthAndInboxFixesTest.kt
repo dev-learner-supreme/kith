@@ -132,7 +132,7 @@ class AuthAndInboxFixesTest {
                     onOpenSnap = {},
                     onCloseSnap = {},
                     onRetryDecrypt = {},
-                    onSnapBack = {},
+                    onSnapBack = { _, _ -> },
                     onSetReaction = { _, _ -> }
                 )
             }
@@ -140,6 +140,7 @@ class AuthAndInboxFixesTest {
 
         composeTestRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         assertThat(composeTestRule.onAllNodesWithText("Love").fetchSemanticsNodes()).isEmpty()
+        assertThat(composeTestRule.onAllNodesWithText("\u2764\uFE0F").fetchSemanticsNodes()).isEmpty()
         assertThat(composeTestRule.onAllNodesWithText("Snap Back to Arun").fetchSemanticsNodes()).isEmpty()
     }
 

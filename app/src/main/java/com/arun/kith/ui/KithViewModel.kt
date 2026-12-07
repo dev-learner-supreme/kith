@@ -207,12 +207,25 @@ class KithViewModel(
         }
     }
 
-    fun snapBackTo(friendUid: String) {
+    fun snapBackTo(friendUid: String, preloadedCaption: String? = null) {
+        val sanitized = preloadedCaption
+            ?.let(KithDomainRules::sanitizeCaptionInput)
+            ?.takeIf { it.isNotBlank() }
         _uiState.update {
             it.copy(
                 activeSnapViewerId = null,
+                activeSnapDecode = null,
+                isDecodingSnap = false,
                 activeTab = KithTab.CAMERA,
-                cameraDraft = it.cameraDraft.copy(preselectedFriendUid = friendUid)
+                cameraDraft = it.cameraDraft.copy(
+                    preselectedFriendUid = friendUid,
+                    caption = sanitized ?: "",
+                    captionDesign = if (sanitized != null) {
+                        CaptionDesign(scale = 1.4f).normalized()
+                    } else {
+                        CaptionDesign()
+                    }
+                )
             )
         }
     }
@@ -292,7 +305,7 @@ class KithViewModel(
                     mediaType = it.cameraDraft.mediaType,
                     pipCorner = it.cameraDraft.pipCorner,
                     primaryFront = it.cameraDraft.primaryFront,
-                    captionDesign = it.cameraDraft.captionDesign,
+                    captionDesign = CaptionDesign(),
                     concurrentDualSupported = it.cameraDraft.concurrentDualSupported
                 )
             )
@@ -328,7 +341,7 @@ class KithViewModel(
                                 mediaType = draft.mediaType,
                                 pipCorner = draft.pipCorner,
                                 primaryFront = draft.primaryFront,
-                                captionDesign = draft.captionDesign,
+                                captionDesign = CaptionDesign(),
                                 concurrentDualSupported = draft.concurrentDualSupported
                             ),
                             statusMessage = if (it.cameraDraft.mediaType == SnapMediaType.VIDEO_PIP) {

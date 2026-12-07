@@ -275,7 +275,7 @@ class KithVisualAuditTest {
                         onOpenSnap = {},
                         onCloseSnap = {},
                         onRetryDecrypt = {},
-                        onSnapBack = {},
+                        onSnapBack = { _, _ -> },
                         onSetReaction = { _, _ -> }
                     )
                 }
@@ -1242,7 +1242,7 @@ class KithVisualAuditTest {
                     onOpenSnap = {},
                     onCloseSnap = {},
                     onRetryDecrypt = {},
-                    onSnapBack = {},
+                    onSnapBack = { _, _ -> },
                     onSetReaction = { _, _ -> },
                     onFindFriends = { opened = true }
                 )

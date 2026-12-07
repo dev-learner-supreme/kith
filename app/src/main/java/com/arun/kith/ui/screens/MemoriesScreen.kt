@@ -99,6 +99,7 @@ import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.model.Friend
 import com.arun.kith.data.model.FriendStatus
 import com.arun.kith.data.model.KithDomainRules
+import com.arun.kith.data.model.KithReactions
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.MemoryBubble
 import com.arun.kith.data.model.SnapMediaType
@@ -524,20 +525,39 @@ private fun MemoryBubbleDetailView(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(snap.senderName, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) {
-                                        "3s clip (${"%.1fs".format(snap.durationMs / 1000f)})"
-                                    } else {
-                                        "Dual photo"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (reactionEmoji != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = reactionEmoji,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) {
+                                            "3s clip (${"%.1fs".format(snap.durationMs / 1000f)})"
+                                        } else {
+                                            "Dual photo"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                             Text(
                                 text = KithDomainRules.formatHumanDate(snap.createdAtEpochMs),
