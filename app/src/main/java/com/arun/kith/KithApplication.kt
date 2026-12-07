@@ -5,6 +5,8 @@ import com.arun.kith.data.repository.FirebaseKithRepository
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.diagnostics.Diagnostics
+import com.arun.kith.notifications.KithAppVisibility
+import com.arun.kith.notifications.KithNotifications
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
@@ -17,6 +19,8 @@ class KithApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Diagnostics.install(this)
+        KithAppVisibility.install(this)
+        KithNotifications.ensureChannel(this)
         val firebaseReady = FirebaseApp.getApps(this).isNotEmpty()
         if (firebaseReady) {
             // App Check must be installed before the first Firebase service call.
