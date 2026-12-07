@@ -98,7 +98,7 @@ class ReactionAndReplyTest {
             durationMs = 0L,
             createdAtEpochMs = 1_700_000_000_000L,
             driveFileId = "drive-1",
-            viewedByMe = true,
+            viewedByMe = false,
             reactionBadge = "Fire"
         )
         val bitmap = Bitmap.createBitmap(160, 200, Bitmap.Config.ARGB_8888).apply {
