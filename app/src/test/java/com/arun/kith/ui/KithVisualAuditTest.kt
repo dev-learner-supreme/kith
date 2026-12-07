@@ -1121,7 +1121,12 @@ class KithVisualAuditTest {
 
         composeTestRule.runOnUiThread { media = SnapMediaType.VIDEO_PIP }
         composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithText("PiP").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("Capture").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Switch camera").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Pick photo from gallery").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Retake").assertDoesNotExist()
     }
 
     @Test
