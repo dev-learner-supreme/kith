@@ -20,6 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 interface SnapCache {
     fun write(snapId: String, bundleBytes: ByteArray)
     fun read(snapId: String): ByteArray?
+    fun contains(snapId: String): Boolean = false
     fun clear()
 }
 
@@ -29,44 +30,56 @@ class FileSnapCache(
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxAgeMs: Long = DEFAULT_MAX_AGE_MS
 ) : SnapCache {
+    private val ioLock = Any()
 
     override fun write(snapId: String, bundleBytes: ByteArray) {
-        runCatching {
-            directory.mkdirs()
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
-            val ciphertext = cipher.doFinal(bundleBytes)
-            val header = ByteArray(HEADER_BYTES)
-            writeLong(header, 0, clock())
-            cipher.iv.copyInto(header, TIMESTAMP_BYTES)
-            File(directory, fileName(snapId)).writeBytes(header + ciphertext)
+        synchronized(ioLock) {
+            runCatching {
+                directory.mkdirs()
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
+                val ciphertext = cipher.doFinal(bundleBytes)
+                val header = ByteArray(HEADER_BYTES)
+                writeLong(header, 0, clock())
+                cipher.iv.copyInto(header, TIMESTAMP_BYTES)
+                File(directory, fileName(snapId)).writeBytes(header + ciphertext)
+            }
         }
     }
 
-    override fun read(snapId: String): ByteArray? = runCatching {
+    override fun read(snapId: String): ByteArray? = synchronized(ioLock) {
+        runCatching {
+            val file = File(directory, fileName(snapId))
+            if (!file.exists()) return@synchronized null
+            val raw = file.readBytes()
+            if (raw.size <= HEADER_BYTES) {
+                file.delete()
+                return@synchronized null
+            }
+            val writtenAt = readLong(raw, 0)
+            if (clock() - writtenAt > maxAgeMs) {
+                file.delete()
+                return@synchronized null
+            }
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                keyProvider(),
+                GCMParameterSpec(TAG_BITS, raw, TIMESTAMP_BYTES, IV_BYTES)
+            )
+            cipher.doFinal(raw, HEADER_BYTES, raw.size - HEADER_BYTES)
+        }.getOrNull()
+    }
+
+    override fun contains(snapId: String): Boolean = synchronized(ioLock) {
         val file = File(directory, fileName(snapId))
-        if (!file.exists()) return null
-        val raw = file.readBytes()
-        if (raw.size <= HEADER_BYTES) {
-            file.delete()
-            return null
-        }
-        val writtenAt = readLong(raw, 0)
-        if (clock() - writtenAt > maxAgeMs) {
-            file.delete()
-            return null
-        }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            keyProvider(),
-            GCMParameterSpec(TAG_BITS, raw, TIMESTAMP_BYTES, IV_BYTES)
-        )
-        cipher.doFinal(raw, HEADER_BYTES, raw.size - HEADER_BYTES)
-    }.getOrNull()
+        file.exists() && file.length() > HEADER_BYTES
+    }
 
     override fun clear() {
-        directory.listFiles()?.forEach { it.delete() }
+        synchronized(ioLock) {
+            directory.listFiles()?.forEach { it.delete() }
+        }
     }
 
     private fun fileName(snapId: String): String =
@@ -109,6 +122,9 @@ class InMemorySnapCache : SnapCache {
 
     @Synchronized
     override fun read(snapId: String): ByteArray? = entries[snapId]?.copyOf()
+
+    @Synchronized
+    override fun contains(snapId: String): Boolean = snapId in entries
 
     @Synchronized
     override fun clear() {

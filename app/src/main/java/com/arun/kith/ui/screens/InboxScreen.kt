@@ -1,8 +1,6 @@
 package com.arun.kith.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,22 +42,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -68,28 +60,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.KithReactions
 import com.arun.kith.data.model.KithUser
-import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
-import com.arun.kith.ui.caption.CaptionLayer
-import com.arun.kith.ui.media.FittedMediaBox
-import com.arun.kith.ui.media.rememberEncodedImageSize
+import com.arun.kith.ui.media.DecryptedMediaView
 import com.arun.kith.ui.rememberKithHaptics
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
 
 @Composable
 fun InboxScreen(
@@ -543,139 +523,4 @@ private fun SnapViewerDialog(
             }
         }
     }
-}
-
-@Composable
-private fun DecryptedMediaView(
-    snapId: String,
-    decoded: SnapDecodeResult.Ready,
-    caption: String,
-    captionDesign: CaptionDesign,
-    hideOverlays: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Box(modifier = modifier) {
-        if (decoded.mediaType == SnapMediaType.VIDEO_PIP) {
-            Looping3sVideoPlayer(
-                snapId = snapId,
-                videoBytes = decoded.primaryBytes,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(18.dp))
-            )
-        } else {
-            val bitmap = remember(decoded.primaryBytes) {
-                BitmapFactory.decodeByteArray(decoded.primaryBytes, 0, decoded.primaryBytes.size)
-            }
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Decrypted snap",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(18.dp))
-                )
-            }
-        }
-
-        if (
-            !hideOverlays &&
-            decoded.mediaType == SnapMediaType.VIDEO_PIP &&
-            decoded.reactionBytes != null
-        ) {
-            val reactionBmp = remember(decoded.reactionBytes) {
-                BitmapFactory.decodeByteArray(decoded.reactionBytes, 0, decoded.reactionBytes.size)
-            }
-            if (reactionBmp != null) {
-                Image(
-                    bitmap = reactionBmp.asImageBitmap(),
-                    contentDescription = "Reaction overlay",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .align(
-                            if (decoded.pipCorner == PipCorner.TOP_LEFT) {
-                                Alignment.TopStart
-                            } else {
-                                Alignment.TopEnd
-                            }
-                        )
-                        .padding(top = 64.dp, start = 12.dp, end = 12.dp)
-                        .width(96.dp)
-                        .aspectRatio(3f / 4f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                )
-            }
-        }
-
-        if (caption.isNotBlank()) {
-            val captionMediaSize = rememberEncodedImageSize(
-                if (decoded.mediaType == SnapMediaType.DUAL_PHOTO) decoded.primaryBytes else null
-            )
-            FittedMediaBox(
-                mediaSize = captionMediaSize,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                CaptionLayer(
-                    caption = caption,
-                    design = captionDesign,
-                    editing = false,
-                    editable = false,
-                    onStartEditing = {},
-                    onDone = {},
-                    onCaptionChange = {},
-                    onDesignChange = {},
-                    onRequestStyle = {},
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Looping3sVideoPlayer(
-    snapId: String,
-    videoBytes: ByteArray,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val tempFile by produceState<File?>(initialValue = null, snapId, videoBytes) {
-        value = withContext(Dispatchers.IO) {
-            File(context.cacheDir, "play_$snapId.mp4").apply { writeBytes(videoBytes) }
-        }
-    }
-    val file = tempFile
-    if (file == null) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-    val exoPlayer = remember(file) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(file.toURI().toString()))
-            repeatMode = Player.REPEAT_MODE_ONE
-            prepare()
-            playWhenReady = true
-        }
-    }
-
-    DisposableEffect(exoPlayer, file) {
-        onDispose {
-            exoPlayer.release()
-            file.delete()
-        }
-    }
-
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                useController = false
-                player = exoPlayer
-            }
-        },
-        modifier = modifier
-    )
 }

@@ -1,6 +1,7 @@
 package com.arun.kith.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,7 @@ import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.repository.SyncHealth
+import com.arun.kith.ui.media.SnapMediaCache
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.PaletteStyle
 import com.arun.kith.ui.theme.ThemePreferences
@@ -28,6 +30,10 @@ import com.arun.kith.update.GitHubReleaseUpdater
 import com.arun.kith.update.ReleaseManifest
 import com.arun.kith.update.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +42,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 enum class KithTab {
@@ -64,10 +72,29 @@ data class CameraDraftState(
     val exposureEv: Float = 0f
 )
 
+enum class MemoryTileStatus {
+    LOADING,
+    READY,
+    LOCKED,
+    ERROR
+}
+
+data class MemoryTileState(
+    val snapId: String,
+    val status: MemoryTileStatus,
+    val senderUid: String,
+    val senderName: String,
+    val caption: String = "",
+    val errorMessage: String? = null,
+    val version: Int = 0
+)
+
 data class KithUiState(
     val activeTab: KithTab = KithTab.CAMERA,
     val memoriesSegment: MemoriesSegment = MemoriesSegment.FRIENDS,
     val selectedBubbleId: String? = null,
+    val bubbleTileStates: Map<String, MemoryTileState> = emptyMap(),
+    val activeMemorySnapId: String? = null,
     val activeSnapViewerId: String? = null,
     val activeSnapDecode: SnapDecodeResult? = null,
     val isDecodingSnap: Boolean = false,
@@ -87,10 +114,12 @@ class KithViewModel(
     private val themePreferences: ThemePreferences? = null,
     private val updater: GitHubReleaseUpdater = GitHubReleaseUpdater(),
     private val updateChecker: suspend (String, Int) -> UpdateCheckResult =
-        { url, code -> updater.checkForUpdate(url, code) }
+        { url, code -> updater.checkForUpdate(url, code) },
+    private val mediaCache: SnapMediaCache = SnapMediaCache()
 ) : ViewModel() {
 
     private var autoUpdateCheckStarted = false
+    private var bubblePrefetchJob: Job? = null
 
     val authState: StateFlow<AuthState> = repository.authState
     val friends: StateFlow<List<Friend>> = repository.friends
@@ -127,7 +156,194 @@ class KithViewModel(
     }
 
     fun openBubble(bubbleId: String?) {
-        _uiState.update { it.copy(selectedBubbleId = bubbleId) }
+        bubblePrefetchJob?.cancel()
+        if (bubbleId == null) {
+            _uiState.update {
+                it.copy(
+                    selectedBubbleId = null,
+                    bubbleTileStates = emptyMap(),
+                    activeMemorySnapId = null
+                )
+            }
+            return
+        }
+        val bubble = (friendMemories.value + groupMemories.value).firstOrNull { it.id == bubbleId }
+        val initialTiles = bubble?.snaps.orEmpty().associate { snap ->
+            val cachedReady = mediaCache.getDecoded(snap.id)
+            val cachedThumb = mediaCache.getThumbnail(snap.id)
+            val status = if (cachedThumb != null) MemoryTileStatus.READY else MemoryTileStatus.LOADING
+            snap.id to MemoryTileState(
+                snapId = snap.id,
+                status = status,
+                senderUid = snap.senderUid,
+                senderName = snap.senderName,
+                caption = cachedReady?.caption ?: snap.caption,
+                version = if (cachedThumb != null) 1 else 0
+            )
+        }
+        _uiState.update {
+            it.copy(
+                selectedBubbleId = bubbleId,
+                bubbleTileStates = initialTiles,
+                activeMemorySnapId = null
+            )
+        }
+        if (bubble != null && bubble.snaps.isNotEmpty()) {
+            startBubbleAutoDecrypt(bubble.id, bubble.snaps)
+        }
+    }
+
+    fun openMemorySnapViewer(snapId: String?) {
+        _uiState.update { it.copy(activeMemorySnapId = snapId) }
+    }
+
+    fun getMemoryThumbnail(snapId: String): Bitmap? = mediaCache.getThumbnail(snapId)
+
+    fun getCachedDecodedSnap(snapId: String): SnapDecodeResult.Ready? = mediaCache.getDecoded(snapId)
+
+    fun getFullMemoryBitmap(snapId: String): Bitmap? = mediaCache.getFullBitmap(snapId)
+
+    fun putFullMemoryBitmap(snapId: String, bitmap: Bitmap) {
+        mediaCache.putFullBitmap(snapId, bitmap)
+    }
+
+    suspend fun loadSnapForPager(snap: SnapItem): SnapDecodeResult {
+        mediaCache.getDecoded(snap.id)?.let { cached ->
+            if (cached.mediaType == SnapMediaType.DUAL_PHOTO && mediaCache.getFullBitmap(snap.id) == null) {
+                withContext(Dispatchers.Default) {
+                    android.graphics.BitmapFactory.decodeByteArray(
+                        cached.primaryBytes,
+                        0,
+                        cached.primaryBytes.size
+                    )?.let { mediaCache.putFullBitmap(snap.id, it) }
+                }
+            }
+            return cached
+        }
+        val result = repository.loadSnapMedia(snap)
+        if (result is SnapDecodeResult.Ready) {
+            mediaCache.getOrCreateThumbnail(snap.id, result)
+            if (result.mediaType == SnapMediaType.DUAL_PHOTO && mediaCache.getFullBitmap(snap.id) == null) {
+                withContext(Dispatchers.Default) {
+                    android.graphics.BitmapFactory.decodeByteArray(
+                        result.primaryBytes,
+                        0,
+                        result.primaryBytes.size
+                    )?.let { mediaCache.putFullBitmap(snap.id, it) }
+                }
+            }
+            updateTileState(snap, result)
+        } else {
+            updateTileState(snap, result)
+        }
+        return result
+    }
+
+    suspend fun unlockMemorySnap(snap: SnapItem, passphrase: String): SnapDecodeResult {
+        val result = repository.loadSnapMedia(snap, overridePassphrase = passphrase)
+        if (result is SnapDecodeResult.Ready) {
+            mediaCache.getOrCreateThumbnail(snap.id, result)
+            updateTileState(snap, result)
+            val currentBubbleId = _uiState.value.selectedBubbleId
+            if (currentBubbleId != null) {
+                val sameSenderLocked = (friendMemories.value + groupMemories.value)
+                    .firstOrNull { it.id == currentBubbleId }
+                    ?.snaps
+                    ?.filter { candidate ->
+                        candidate.id != snap.id &&
+                            candidate.senderUid == snap.senderUid &&
+                            _uiState.value.bubbleTileStates[candidate.id]?.status == MemoryTileStatus.LOCKED
+                    }
+                    .orEmpty()
+                if (sameSenderLocked.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val gate = Semaphore(2)
+                        coroutineScope {
+                            sameSenderLocked.map { candidate ->
+                                async {
+                                    gate.withPermit {
+                                        decryptSingleTile(currentBubbleId, candidate)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
+            }
+        } else {
+            updateTileState(snap, result)
+        }
+        return result
+    }
+
+    private fun startBubbleAutoDecrypt(bubbleId: String, bubbleSnaps: List<SnapItem>) {
+        val (cachedFirst, remoteLater) = bubbleSnaps.partition { snap ->
+            mediaCache.getDecoded(snap.id) != null || repository.hasCachedSnap(snap.id)
+        }
+        bubblePrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            for (snap in cachedFirst) {
+                if (_uiState.value.selectedBubbleId != bubbleId) return@launch
+                decryptSingleTile(bubbleId, snap)
+            }
+            val semaphore = Semaphore(2)
+            coroutineScope {
+                remoteLater.map { snap ->
+                    async {
+                        semaphore.withPermit {
+                            if (_uiState.value.selectedBubbleId == bubbleId) {
+                                decryptSingleTile(bubbleId, snap)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun decryptSingleTile(bubbleId: String, snap: SnapItem) {
+        if (_uiState.value.selectedBubbleId != bubbleId) return
+        val result = mediaCache.getDecoded(snap.id) ?: repository.loadSnapMedia(snap)
+        if (result is SnapDecodeResult.Ready) {
+            mediaCache.getOrCreateThumbnail(snap.id, result)
+        }
+        if (_uiState.value.selectedBubbleId == bubbleId) {
+            updateTileState(snap, result)
+        }
+    }
+
+    private fun updateTileState(snap: SnapItem, result: SnapDecodeResult) {
+        _uiState.update { state ->
+            if (snap.id !in state.bubbleTileStates && state.selectedBubbleId == null) {
+                return@update state
+            }
+            val previousVersion = state.bubbleTileStates[snap.id]?.version ?: 0
+            val nextTile = when (result) {
+                is SnapDecodeResult.Ready -> MemoryTileState(
+                    snapId = snap.id,
+                    status = MemoryTileStatus.READY,
+                    senderUid = snap.senderUid,
+                    senderName = snap.senderName,
+                    caption = result.caption,
+                    version = previousVersion + 1
+                )
+                is SnapDecodeResult.PassphraseRequired -> MemoryTileState(
+                    snapId = snap.id,
+                    status = MemoryTileStatus.LOCKED,
+                    senderUid = snap.senderUid,
+                    senderName = snap.senderName,
+                    version = previousVersion + 1
+                )
+                is SnapDecodeResult.Error -> MemoryTileState(
+                    snapId = snap.id,
+                    status = MemoryTileStatus.ERROR,
+                    senderUid = snap.senderUid,
+                    senderName = snap.senderName,
+                    errorMessage = result.message,
+                    version = previousVersion + 1
+                )
+            }
+            state.copy(bubbleTileStates = state.bubbleTileStates + (snap.id to nextTile))
+        }
     }
 
     fun retrySync() {
@@ -472,6 +688,22 @@ class KithViewModel(
             repository.setFriendPassphrase(friendUid, passphrase).fold(
                 onSuccess = {
                     _uiState.update { it.copy(statusMessage = "Saved encryption password locally") }
+                    val openBubbleId = _uiState.value.selectedBubbleId
+                    if (openBubbleId != null) {
+                        val locked = (friendMemories.value + groupMemories.value)
+                            .firstOrNull { it.id == openBubbleId }
+                            ?.snaps
+                            ?.filter { s ->
+                                s.senderUid == friendUid &&
+                                    _uiState.value.bubbleTileStates[s.id]?.status == MemoryTileStatus.LOCKED
+                            }
+                            .orEmpty()
+                        if (locked.isNotEmpty()) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                locked.forEach { decryptSingleTile(openBubbleId, it) }
+                            }
+                        }
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update { it.copy(statusMessage = err.message ?: "Could not save password") }
@@ -546,6 +778,15 @@ class KithViewModel(
     }
 
     fun signOut() {
+        bubblePrefetchJob?.cancel()
+        mediaCache.clear()
+        _uiState.update {
+            it.copy(
+                selectedBubbleId = null,
+                bubbleTileStates = emptyMap(),
+                activeMemorySnapId = null
+            )
+        }
         viewModelScope.launch { repository.signOut() }
     }
 
