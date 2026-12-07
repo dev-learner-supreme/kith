@@ -169,6 +169,7 @@ import com.arun.kith.ui.CameraDraftState
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.media.FittedMediaBox
 import com.arun.kith.ui.media.rememberEncodedImageSize
+import com.arun.kith.ui.caption.CaptionEditBar
 import com.arun.kith.ui.caption.CaptionLayer
 import com.arun.kith.ui.caption.CaptionStyleSheet
 import com.arun.kith.ui.rememberKithHaptics
@@ -804,12 +805,6 @@ fun CameraScreen(
                         },
                         onCaptionChange = onCaptionChange,
                         onDesignChange = onCaptionDesignChange,
-                        onRequestStyle = {
-                            localCaptionEditing = false
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            showCaptionStyleSheet = true
-                        },
                         focusRequester = captionFocusRequester,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -998,25 +993,22 @@ fun CameraScreen(
                     )
                 }
             }
+        } else if (captionEditing) {
+            CaptionEditBar(
+                captionLength = draft.caption.length,
+                onRequestStyle = {
+                    localCaptionEditing = false
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    showCaptionStyleSheet = true
+                },
+                onDone = {
+                    localCaptionEditing = false
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            )
         } else {
-            val controlsHeight by animateDpAsState(
-                targetValue = if (captionEditing) 0.dp else 48.dp,
-                animationSpec = KithMotion.page(),
-                label = "kith-caption-controls-height"
-            )
-            val controlsAlpha by animateFloatAsState(
-                targetValue = if (captionEditing) 0f else 1f,
-                animationSpec = KithMotion.effects(),
-                label = "kith-caption-controls-alpha"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(controlsHeight)
-                    .clipToBounds()
-                    .graphicsLayer { alpha = controlsAlpha },
-                contentAlignment = Alignment.BottomCenter
-            ) {
             val hasPhotoEdits = !PhotoAdjustments.isIdentity(draft.hueDegrees, draft.exposureEv)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1067,7 +1059,6 @@ fun CameraScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Send To")
                 }
-            }
             }
         }
     }

@@ -5,19 +5,26 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.arun.kith.data.model.CaptionDesign
 import com.arun.kith.ui.theme.AppearanceMode
@@ -60,7 +67,6 @@ class CaptionLayerLayoutTest {
                         onDone = {},
                         onCaptionChange = {},
                         onDesignChange = {},
-                        onRequestStyle = {},
                         modifier = Modifier.size(360.dp, 480.dp)
                     )
                 }
@@ -79,7 +85,7 @@ class CaptionLayerLayoutTest {
     }
 
     @Test
-    fun editingShortCaptionDoesNotStretchToFullMaxWidthAndDoneFiresOnce() {
+    fun editingShortCaptionStaysCompactAndEditBarKeepsDoneOnOneLine() {
         var editing by mutableStateOf(true)
         var doneCount = 0
         var hostView: View? = null
@@ -87,37 +93,43 @@ class CaptionLayerLayoutTest {
         composeRule.setContent {
             hostView = LocalView.current.rootView
             KithTheme(appearanceMode = AppearanceMode.DARK) {
-                Box(
+                Column(
                     modifier = Modifier
                         .size(360.dp, 480.dp)
                         .background(Color(0xFF181622))
                 ) {
-                    CaptionLayer(
-                        caption = "Yo",
-                        design = CaptionDesign(glow = false),
-                        editing = editing,
-                        editable = true,
-                        onStartEditing = { editing = true },
+                    Box(modifier = Modifier.weight(1f)) {
+                        CaptionLayer(
+                            caption = "Yo",
+                            design = CaptionDesign(glow = false),
+                            editing = editing,
+                            editable = true,
+                            onStartEditing = { editing = true },
+                            onDone = {
+                                doneCount++
+                                editing = false
+                            },
+                            onCaptionChange = {},
+                            onDesignChange = {},
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    CaptionEditBar(
+                        captionLength = 2,
+                        onRequestStyle = {},
                         onDone = {
                             doneCount++
                             editing = false
-                        },
-                        onCaptionChange = {},
-                        onDesignChange = {},
-                        onRequestStyle = {},
-                        modifier = Modifier.size(360.dp, 480.dp)
+                        }
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Yo").assertIsDisplayed()
         val doneBounds = composeRule.onNodeWithText("Done").getUnclippedBoundsInRoot()
-        val editCounterBounds = composeRule.onNodeWithText("2/120").getUnclippedBoundsInRoot()
-        val toolbarSpanDp = doneBounds.right.value - editCounterBounds.left.value
-        // Container maxCaptionWidth is 360 * 0.86 = 309.6dp; wrapped toolbar must stay compact.
-        assertThat(toolbarSpanDp).isLessThan(240f)
-
+        assertThat(doneBounds.bottom.value - doneBounds.top.value).isLessThan(52f)
         saveScreenshot(hostView, "caption_edit_wrap.png")
 
         composeRule.onNodeWithText("Done").performClick()
@@ -130,6 +142,32 @@ class CaptionLayerLayoutTest {
         assertThat(finalWidthDp).isLessThan(90f)
 
         saveScreenshot(hostView, "caption_done_wrap.png")
+    }
+
+    @Test
+    fun editBarKeepsLabelsIntactAtLargeFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.5f)) {
+                KithTheme(appearanceMode = AppearanceMode.LIGHT) {
+                    Box(modifier = Modifier.width(330.dp)) {
+                        CaptionEditBar(
+                            captionLength = 26,
+                            onRequestStyle = {},
+                            onDone = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val counter = composeRule.onNodeWithText("26/120").getUnclippedBoundsInRoot()
+        val style = composeRule.onNodeWithText("Style").getUnclippedBoundsInRoot()
+        val done = composeRule.onNodeWithText("Done").getUnclippedBoundsInRoot()
+
+        assertThat(style.left.value).isAtLeast(counter.right.value)
+        assertThat(done.left.value).isAtLeast(style.right.value)
+        assertThat(done.bottom.value - done.top.value).isLessThan(60f)
     }
 
     @Test
@@ -153,7 +191,6 @@ class CaptionLayerLayoutTest {
                         onDone = {},
                         onCaptionChange = {},
                         onDesignChange = {},
-                        onRequestStyle = {},
                         modifier = Modifier.size(360.dp, 480.dp)
                     )
                 }

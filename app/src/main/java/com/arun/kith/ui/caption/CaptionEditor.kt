@@ -1,14 +1,9 @@
 package com.arun.kith.ui.caption
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -204,7 +199,6 @@ fun CaptionLayer(
     onDone: () -> Unit,
     onCaptionChange: (String) -> Unit,
     onDesignChange: (CaptionDesign) -> Unit,
-    onRequestStyle: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null
 ) {
@@ -299,7 +293,6 @@ fun CaptionLayer(
                 editing = editing,
                 onCaptionChange = onCaptionChange,
                 onDone = onDone,
-                onRequestStyle = onRequestStyle,
                 focusRequester = focusRequester
             )
         }
@@ -368,7 +361,6 @@ private fun CaptionContent(
     editing: Boolean,
     onCaptionChange: (String) -> Unit,
     onDone: () -> Unit,
-    onRequestStyle: () -> Unit,
     focusRequester: FocusRequester?
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -461,39 +453,6 @@ private fun CaptionContent(
             }
         }
 
-        AnimatedVisibility(
-            visible = editing,
-            enter = expandVertically(animationSpec = KithMotion.page()) + fadeIn(KithMotion.effects()),
-            exit = shrinkVertically(animationSpec = KithMotion.page()) + fadeOut(KithMotion.effects())
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${caption.length}/${KithDomainRules.MAX_CAPTION_LENGTH}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = chromeColor.copy(alpha = 0.72f)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                TextButton(
-                    onClick = {
-                        hasFocused = false
-                        keyboardController?.hide()
-                        onRequestStyle()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("Style", color = chromeColor)
-                }
-                TextButton(
-                    onClick = { finishEditing() },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("Done", color = chromeColor)
-                }
-            }
-        }
     }
 }
 
@@ -941,5 +900,49 @@ private fun ValueSlider(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(min = 44.dp)
         )
+    }
+}
+
+/**
+ * Editing controls live outside the caption pill. The pill is scaled, rotated and
+ * clipped by the photo frame, so a toolbar inside it could be cut in half and
+ * "Done" could wrap. This bar is fixed-size, full width and keeps every label on
+ * one line.
+ */
+@Composable
+internal fun CaptionEditBar(
+    captionLength: Int,
+    onRequestStyle: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$captionLength/${KithDomainRules.MAX_CAPTION_LENGTH}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(
+            onClick = onRequestStyle,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+            Text("Style", maxLines = 1, softWrap = false)
+        }
+        TextButton(
+            onClick = onDone,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+            Text("Done", maxLines = 1, softWrap = false)
+        }
     }
 }

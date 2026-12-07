@@ -134,7 +134,6 @@ fun DecryptedMediaView(
                     onDone = {},
                     onCaptionChange = {},
                     onDesignChange = {},
-                    onRequestStyle = {},
                     modifier = Modifier.fillMaxSize()
                 )
             }
