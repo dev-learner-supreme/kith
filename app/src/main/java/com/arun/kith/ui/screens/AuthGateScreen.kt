@@ -1,7 +1,6 @@
 package com.arun.kith.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -147,40 +146,38 @@ fun AuthGateScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Crossfade(
-                                targetState = authState,
-                                animationSpec = KithMotion.effects(),
-                                label = "kith-auth-card-state"
-                            ) { cardState ->
-                                when (cardState) {
-                                    AuthState.Loading -> LoadingContent()
-                                    is AuthState.InviteRequired -> InviteRequiredContent(
-                                        email = cardState.email,
-                                        inviteCodeInput = inviteCodeInput,
-                                        isRedeeming = isRedeemingInvite,
-                                        onInviteCodeChange = { inviteCodeInput = it },
-                                        onRedeem = {
-                                            if (!isRedeemingInvite) {
-                                                isRedeemingInvite = true
-                                                onRedeemInviteCode(inviteCodeInput)
-                                            }
-                                        },
-                                        onSignOut = onSignOut
-                                    )
-                                    is AuthState.Offline -> OfflineContent(
-                                        email = cardState.email,
-                                        onRetry = onRetry,
-                                        onSignOut = onSignOut
-                                    )
-                                    AuthState.SignedOut, is AuthState.Ready -> SignInContent(
-                                        isFirebaseConfigured = isFirebaseConfigured,
-                                        context = context,
-                                        resources = resources,
-                                        scope = scope,
-                                        onGoogleIdToken = onGoogleIdToken,
-                                        onError = { localError = it }
-                                    )
-                                }
+                            // A Crossfade here stacked the outgoing and incoming states on
+                            // top of each other (for example "Continue with Google" behind
+                            // "Checking your invite"). Swap the state directly; the card's
+                            // animateContentSize still smooths the height change.
+                            when (authState) {
+                                AuthState.Loading -> LoadingContent()
+                                is AuthState.InviteRequired -> InviteRequiredContent(
+                                    email = authState.email,
+                                    inviteCodeInput = inviteCodeInput,
+                                    isRedeeming = isRedeemingInvite,
+                                    onInviteCodeChange = { inviteCodeInput = it },
+                                    onRedeem = {
+                                        if (!isRedeemingInvite) {
+                                            isRedeemingInvite = true
+                                            onRedeemInviteCode(inviteCodeInput)
+                                        }
+                                    },
+                                    onSignOut = onSignOut
+                                )
+                                is AuthState.Offline -> OfflineContent(
+                                    email = authState.email,
+                                    onRetry = onRetry,
+                                    onSignOut = onSignOut
+                                )
+                                AuthState.SignedOut, is AuthState.Ready -> SignInContent(
+                                    isFirebaseConfigured = isFirebaseConfigured,
+                                    context = context,
+                                    resources = resources,
+                                    scope = scope,
+                                    onGoogleIdToken = onGoogleIdToken,
+                                    onError = { localError = it }
+                                )
                             }
 
                             AnimatedVisibility(
@@ -234,12 +231,6 @@ private fun AuthBrandHeader(
         )
     }
     Spacer(modifier = Modifier.height(16.dp))
-    Text(
-        text = "Kith",
-        style = MaterialTheme.typography.displaySmall,
-        color = MaterialTheme.colorScheme.onBackground
-    )
-    Spacer(modifier = Modifier.height(8.dp))
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer

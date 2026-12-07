@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.SnapMediaType
@@ -66,6 +67,32 @@ class MotionPolishTest {
         }
         composeRule.waitForIdle()
         assertThat(composeRule.onAllNodesWithText("Invite code required").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun authLoadingCardIsCenteredAndDoesNotStackSignIn() {
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                AuthGateScreen(
+                    authState = AuthState.Loading,
+                    isFirebaseConfigured = true,
+                    statusMessage = null,
+                    onGoogleIdToken = {},
+                    onRedeemInviteCode = {},
+                    onRetry = {},
+                    onSignOut = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Continue with Google").assertDoesNotExist()
+        composeRule.onNodeWithText("Kith").assertDoesNotExist()
+
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val title = composeRule.onNodeWithText("Checking your invite")
+            .fetchSemanticsNode().boundsInRoot
+        assertThat(title.center.x).isWithin(1f).of(root.center.x)
     }
 
     @Test
