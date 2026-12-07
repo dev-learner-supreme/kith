@@ -3,6 +3,7 @@ package com.arun.kith.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -215,6 +216,63 @@ class AuthAndInboxFixesTest {
 
         assertThat(submitted).containsExactly("KITH-EUKXNX")
         composeTestRule.onNodeWithText("No allowlisted friend found for KITH-EUKXNX").assertExists()
+    }
+
+    @Test
+    fun inboxOnlyLabelsDualWhenTheSnapHasAPip() {
+        val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+        val snaps = listOf(
+            SnapItem(
+                id = "pip_photo",
+                senderUid = "uid_tanya",
+                senderName = "Tanya",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.DUAL_PHOTO,
+                hasPip = true,
+                createdAtEpochMs = 1_700_000_000_000L
+            ),
+            SnapItem(
+                id = "flat_photo",
+                senderUid = "uid_ria",
+                senderName = "Ria",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.DUAL_PHOTO,
+                hasPip = false,
+                createdAtEpochMs = 1_700_000_100_000L
+            ),
+            SnapItem(
+                id = "clip",
+                senderUid = "uid_sam",
+                senderName = "Sam",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.VIDEO_PIP,
+                hasPip = true,
+                durationMs = 2_800L,
+                createdAtEpochMs = 1_700_000_200_000L
+            )
+        )
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.LIGHT, PaletteStyle.PASTEL_PURPLE) {
+                InboxScreen(
+                    currentUser = me,
+                    snaps = snaps,
+                    activeSnapId = null,
+                    activeSnapDecode = null,
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = { _, _ -> },
+                    onSetReaction = { _, _ -> }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onAllNodesWithText("Dual").assertCountEquals(1)
+        composeTestRule.onAllNodesWithText("Photo").assertCountEquals(1)
+        composeTestRule.onAllNodesWithText("2.8s").assertCountEquals(1)
     }
 
     @Test

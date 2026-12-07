@@ -340,12 +340,13 @@ service cloud.firestore {
           ]) &&
           d.keys().hasOnly([
             'senderUid', 'senderName', 'recipientUids', 'groupId', 'groupName',
-            'mediaType', 'captionFont', 'captionBold', 'captionItalic',
+            'mediaType', 'hasPip', 'captionFont', 'captionBold', 'captionItalic',
             'captionUnderline', 'captionGlow', 'captionX', 'captionY',
             'captionScale', 'captionRotation', 'captionColorArgb', 'durationMs',
             'driveFileId', 'createdAtEpochMs', 'pipCorner'
           ]) &&
           d.senderUid == request.auth.uid &&
+          (!('hasPip' in d) || d.hasPip is bool) &&
           validText(d.senderName, 80) &&
           d.recipientUids is list &&
           d.recipientUids.size() >= 1 &&

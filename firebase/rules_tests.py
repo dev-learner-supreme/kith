@@ -122,6 +122,7 @@ def snap_data(recipients, group_id=None, **overrides):
         "groupId": group_id,
         "groupName": None if group_id is None else "Trip",
         "mediaType": "DUAL_PHOTO",
+        "hasPip": True,
         "captionFont": "CLEAN",
         "captionBold": False,
         "captionItalic": False,
@@ -409,6 +410,13 @@ def build_cases():
              mocks=alice_ok + [trip_group_mock]),
         case("snaps: sender spoof denied", "create", "snaps/s1", "DENY", user=ALICE,
              data=snap_data(["uid_bob"], senderUid="uid_bob"),
+             mocks=alice_ok + [friendship(ALICE, BOB, "ACTIVE")]),
+        case("snaps: legacy doc without hasPip allowed", "create", "snaps/s1", "ALLOW",
+             user=ALICE,
+             data={k: v for k, v in snap_data(["uid_bob"]).items() if k != "hasPip"},
+             mocks=alice_ok + [friendship(ALICE, BOB, "ACTIVE")]),
+        case("snaps: non-boolean hasPip denied", "create", "snaps/s1", "DENY", user=ALICE,
+             data=snap_data(["uid_bob"], hasPip="yes"),
              mocks=alice_ok + [friendship(ALICE, BOB, "ACTIVE")]),
     ]
 

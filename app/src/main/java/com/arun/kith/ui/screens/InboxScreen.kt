@@ -317,7 +317,7 @@ private fun SnapInboxCard(
                         )
                     } else {
                         Text(
-                            text = "Dual",
+                            text = if (snap.hasPip) "Dual" else "Photo",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

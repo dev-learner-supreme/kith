@@ -814,7 +814,11 @@ private fun MemoryPhotoTile(
             }
             else -> {
                 Text(
-                    text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) "3s clip" else "Dual photo",
+                    text = when {
+                        snap.mediaType == SnapMediaType.VIDEO_PIP -> "3s clip"
+                        snap.hasPip -> "Dual photo"
+                        else -> "Photo"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center)
