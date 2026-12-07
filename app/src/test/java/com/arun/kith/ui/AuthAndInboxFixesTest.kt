@@ -283,6 +283,24 @@ class AuthAndInboxFixesTest {
     }
 
     @Test
+    fun clearInboxDismissesEveryUnopenedSnap() {
+        val repo = InMemoryKithRepository(seedSampleData = true)
+        composeTestRule.setContent {
+            KithRoot(
+                repository = repo,
+                forcedAppearanceMode = AppearanceMode.LIGHT
+            )
+        }
+        composeTestRule.onNodeWithText("Inbox").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Clear").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        assertThat(repo.snaps.value.filter { it.senderUid != "uid_me" }.all { it.viewedByMe }).isTrue()
+    }
+
+    @Test
     fun notificationOpenRequestSelectsTheInbox() {
         val repo = InMemoryKithRepository(seedSampleData = true)
         composeTestRule.setContent {
