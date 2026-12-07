@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -193,6 +194,7 @@ fun MemoriesScreen(
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
     onSignOut: () -> Unit,
+    onExportMemories: (Uri) -> Unit = {},
     tileStates: Map<String, MemoryTileState> = emptyMap(),
     thumbnailLookup: (String) -> Bitmap? = { null },
     decodedLookup: (String) -> SnapDecodeResult.Ready? = { null },
@@ -412,6 +414,7 @@ fun MemoriesScreen(
             onCheckForUpdate = onCheckForUpdate,
             onInstallUpdate = onInstallUpdate,
             onSignOut = onSignOut,
+            onExportMemories = onExportMemories,
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -1543,12 +1546,19 @@ private fun SettingsAndUpdateSheet(
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
     onSignOut: () -> Unit,
+    onExportMemories: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var driveError by remember { mutableStateOf<String?>(null) }
     var isConnectingDrive by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) onExportMemories(uri)
+    }
 
     val driveConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -1779,6 +1789,33 @@ private fun SettingsAndUpdateSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Export my memories", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Writes every moment this phone can decrypt to a plaintext zip. Keep it somewhere safe.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { exportLauncher.launch("kith-memories.zip") },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text("Export to zip")
+                    }
                 }
             }
 
