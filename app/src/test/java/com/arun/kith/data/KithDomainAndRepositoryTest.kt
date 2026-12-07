@@ -92,6 +92,35 @@ class KithDomainAndRepositoryTest {
     }
 
     @Test
+    fun setReactionStoresOneEntryPerRecipient() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val sent = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(16) { 1 },
+            reactionBytes = null,
+            caption = "Reaction target",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        ).getOrThrow()
+
+        repo.setReaction(sent.id, "heart")
+        val reacted = repo.snaps.value.first { it.id == sent.id }
+        assertThat(reacted.reactions["uid_me"]).isEqualTo("heart")
+
+        repo.setReaction(sent.id, null)
+        val cleared = repo.snaps.value.first { it.id == sent.id }
+        assertThat(cleared.reactions).doesNotContainKey("uid_me")
+    }
+
+    @Test
     fun captionInput_preservesTypedSpaces_butSendNormalizationTrimsEdges() {
         assertThat(KithDomainRules.sanitizeCaptionInput("looking ")).isEqualTo("looking ")
         assertThat(KithDomainRules.sanitizeCaptionInput("looking good "))

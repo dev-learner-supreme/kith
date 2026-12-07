@@ -101,6 +101,8 @@ data class SnapItem(
     val createdAtEpochMs: Long,
     val driveFileId: String = "",
     val viewedByMe: Boolean = false,
+    /** uid to reaction id. Legacy documents have no map and use reactionBadge. */
+    val reactions: Map<String, String> = emptyMap(),
     val reactionBadge: String? = null,
     val pipCorner: PipCorner = PipCorner.TOP_LEFT
 )
@@ -147,35 +149,81 @@ data class KithReactionOption(
 )
 
 object KithReactions {
+    val felt = KithReactionOption(id = "felt", label = "Felt", symbol = "\uD83E\uDD0D")
+
     val curated: List<KithReactionOption> = listOf(
         KithReactionOption(id = "heart", label = "Heart", symbol = "\u2764\uFE0F"),
         KithReactionOption(id = "fire", label = "Fire", symbol = "\uD83D\uDD25"),
         KithReactionOption(id = "haha", label = "Laughing", symbol = "\uD83D\uDE02"),
         KithReactionOption(id = "hundred", label = "100", symbol = "\uD83D\uDCAF"),
         KithReactionOption(id = "heart_eyes", label = "Heart Eyes", symbol = "\uD83D\uDE0D"),
-        KithReactionOption(id = "clap", label = "Clap", symbol = "\uD83D\uDC4F")
+        KithReactionOption(id = "clap", label = "Clap", symbol = "\uD83D\uDC4F"),
+        felt
     )
+
+    private val byId: Map<String, KithReactionOption> = curated.associateBy { it.id }
 
     private val legacyAliases: Map<String, String> = mapOf(
-        "love" to "\u2764\uFE0F",
-        "heart" to "\u2764\uFE0F",
-        "fire" to "\uD83D\uDD25",
-        "haha" to "\uD83D\uDE02",
-        "laughing" to "\uD83D\uDE02",
-        "100" to "\uD83D\uDCAF",
-        "hundred" to "\uD83D\uDCAF",
-        "heart eyes" to "\uD83D\uDE0D",
-        "clap" to "\uD83D\uDC4F"
+        "love" to "heart",
+        "heart" to "heart",
+        "fire" to "fire",
+        "haha" to "haha",
+        "laughing" to "haha",
+        "100" to "hundred",
+        "hundred" to "hundred",
+        "heart eyes" to "heart_eyes",
+        "heart_eyes" to "heart_eyes",
+        "clap" to "clap",
+        "felt" to "felt"
     )
 
-    fun displaySymbol(rawBadge: String?): String? {
-        val trimmed = rawBadge?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return legacyAliases[trimmed.lowercase()] ?: trimmed
+    /** Accepts an id, a legacy alias or a symbol and returns the canonical id. */
+    fun normalizeId(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        legacyAliases[trimmed.lowercase()]?.let { return it }
+        byId[trimmed]?.let { return it.id }
+        return curated.firstOrNull { it.symbol == trimmed }?.id
     }
 
-    fun matches(currentBadge: String?, option: KithReactionOption): Boolean {
-        val normalized = displaySymbol(currentBadge) ?: return false
-        return normalized == option.symbol
+    fun option(idOrAlias: String?): KithReactionOption? {
+        val id = normalizeId(idOrAlias) ?: return null
+        return byId[id]
+    }
+
+    /** Legacy rendering helper for documents written before the map existed. */
+    fun displaySymbol(rawBadge: String?): String? = option(rawBadge)?.symbol
+        ?: rawBadge?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun matches(currentBadge: String?, option: KithReactionOption): Boolean =
+        normalizeId(currentBadge) == option.id
+
+    /** The reaction this user left, if any. */
+    fun selectedFor(reactions: Map<String, String>, uid: String?, legacyBadge: String?): KithReactionOption? {
+        if (uid != null) {
+            reactions[uid]?.let { return option(it) }
+        }
+        // Legacy badge has no author, so only use it when the map is empty.
+        if (reactions.isEmpty()) return option(legacyBadge)
+        return null
+    }
+
+    /** Reaction counts, highest first, for the sender digest. */
+    fun summary(reactions: Map<String, String>): List<Pair<KithReactionOption, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        reactions.values.forEach { raw ->
+            val id = normalizeId(raw) ?: return@forEach
+            counts[id] = (counts[id] ?: 0) + 1
+        }
+        return counts.entries
+            .mapNotNull { (id, count) -> byId[id]?.let { it to count } }
+            .sortedWith(compareByDescending<Pair<KithReactionOption, Int>> { it.second }
+                .thenBy { curated.indexOf(it.first) })
+    }
+
+    fun top(reactions: Map<String, String>, legacyBadge: String?): Pair<KithReactionOption, Int>? {
+        val fromMap = summary(reactions).firstOrNull()
+        if (fromMap != null) return fromMap
+        return option(legacyBadge)?.let { it to 1 }
     }
 }
 

@@ -395,7 +395,7 @@ fun KithRoot(
                             onCloseSnap = { viewModel.openSnapViewer(null) },
                             onRetryDecrypt = viewModel::retryDecryptActiveSnap,
                             onSnapBack = viewModel::snapBackTo,
-                            onSetReaction = viewModel::setReactionBadge,
+                            onSetReaction = viewModel::setReaction,
                             onFindFriends = { viewModel.selectTab(KithTab.MEMORIES) }
                         )
                         KithTab.CAMERA -> CameraScreen(

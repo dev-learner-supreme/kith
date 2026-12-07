@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -148,7 +149,7 @@ class ReactionAndReplyTest {
 
         composeRule.onNodeWithContentDescription("Heart").performClick()
         composeRule.waitForIdle()
-        assertThat(selectedReaction).isEqualTo("snap_r1" to "\u2764\uFE0F")
+        assertThat(selectedReaction).isEqualTo("snap_r1" to "heart")
 
         val dialogView = ShadowDialog.getLatestDialog()?.window?.decorView
         saveScreenshot(dialogView, "inbox_viewer_emojis.png")
@@ -156,6 +157,98 @@ class ReactionAndReplyTest {
         composeRule.onNodeWithText("Snap Back to Ria").performClick()
         composeRule.waitForIdle()
         assertThat(snapBackResult).isEqualTo("uid_ria" to "\uD83D\uDD25")
+    }
+
+    @Test
+    fun senderSeesPerRecipientDigestAndLegacyFallback() {
+        val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+        val snap = SnapItem(
+            id = "snap_digest",
+            senderUid = "uid_me",
+            senderName = "Arun",
+            recipientUids = listOf("uid_ria", "uid_sam"),
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            createdAtEpochMs = 1_700_000_000_000L,
+            viewedByMe = true,
+            reactions = mapOf(
+                "uid_ria" to "heart",
+                "uid_sam" to "heart",
+                "uid_me" to "fire"
+            )
+        )
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                InboxScreen(
+                    currentUser = me,
+                    snaps = listOf(snap),
+                    activeSnapId = snap.id,
+                    activeSnapDecode = SnapDecodeResult.Error("Preview"),
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = { _, _ -> },
+                    onSetReaction = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("\u2764\uFE0F 2").assertCountEquals(1)
+        composeRule.onAllNodesWithText("\uD83D\uDD25").assertCountEquals(1)
+        assertThat(composeRule.onAllNodesWithText("Snap Back to Arun").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun feltReactionCanBeSelectedAndCleared() {
+        val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+        val snap = SnapItem(
+            id = "snap_felt",
+            senderUid = "uid_ria",
+            senderName = "Ria",
+            recipientUids = listOf("uid_me"),
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            createdAtEpochMs = 1_700_000_000_000L,
+            viewedByMe = false
+        )
+        var chosen: Pair<String, String?>? = null
+        composeRule.setContent {
+            KithTheme(AppearanceMode.DARK) {
+                InboxScreen(
+                    currentUser = me,
+                    snaps = listOf(snap),
+                    activeSnapId = snap.id,
+                    activeSnapDecode = SnapDecodeResult.Error("Preview"),
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = { _, _ -> },
+                    onSetReaction = { id, reaction -> chosen = id to reaction }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Felt").performClick()
+        composeRule.waitForIdle()
+        assertThat(chosen).isEqualTo("snap_felt" to "felt")
+    }
+
+    @Test
+    fun reactionSummaryNormalisesLegacyAliasesAndCounts() {
+        val summary = KithReactions.summary(
+            mapOf(
+                "a" to "Love",
+                "b" to "heart",
+                "c" to "\uD83D\uDD25",
+                "d" to "felt"
+            )
+        )
+        assertThat(summary.first().first.id).isEqualTo("heart")
+        assertThat(summary.first().second).isEqualTo(2)
+        assertThat(summary.map { it.first.id }).contains("fire")
+        assertThat(summary.map { it.first.id }).contains("felt")
     }
 
     @Test
