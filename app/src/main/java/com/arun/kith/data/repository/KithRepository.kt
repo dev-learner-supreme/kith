@@ -38,6 +38,7 @@ import com.arun.kith.data.model.MemoryBubble
 import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
+import com.arun.kith.data.model.SeenReceipt
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.diagnostics.Diagnostics
 import com.arun.kith.notifications.KithAppVisibility
@@ -132,6 +133,11 @@ interface KithRepository {
     suspend fun refreshIncomingSnaps() = Unit
 
     suspend fun markSnapViewed(snapId: String): Result<Unit>
+
+    /** Sender-only receipts for who opened a snap. */
+    suspend fun loadSeenReceipts(snapId: String): Result<List<SeenReceipt>> =
+        Result.success(emptyList())
+
     suspend fun setReaction(snapId: String, reactionId: String?)
 }
 
@@ -151,6 +157,7 @@ class InMemoryKithRepository(
     /** Tests can turn this off to exercise the outbox. */
     var networkAvailable: Boolean = true
     private val pendingSends = mutableListOf<PendingSend>()
+    private val seenReceipts = mutableMapOf<String, MutableMap<String, Long>>()
 
     private var currentUser = KithUser(
         uid = "uid_me",
@@ -605,10 +612,19 @@ class InMemoryKithRepository(
     override fun hasCachedSnap(snapId: String): Boolean = true
 
     override suspend fun markSnapViewed(snapId: String): Result<Unit> = runCatching {
+        val snap = _snaps.value.firstOrNull { it.id == snapId } ?: error("Snap not found")
+        if (currentUser.uid in snap.recipientUids) {
+            seenReceipts.getOrPut(snapId) { mutableMapOf() }[currentUser.uid] =
+                System.currentTimeMillis()
+        }
         _snaps.update { list ->
             list.map { if (it.id == snapId) it.copy(viewedByMe = true) else it }
         }
         recomputeMemories()
+    }
+
+    override suspend fun loadSeenReceipts(snapId: String): Result<List<SeenReceipt>> = runCatching {
+        seenReceipts[snapId].orEmpty().map { (uid, seenAt) -> SeenReceipt(uid, seenAt) }
     }
 
     override suspend fun setReaction(snapId: String, reactionId: String?) {
@@ -1418,15 +1434,46 @@ class FirebaseKithRepository(
         val uid = auth.currentUser?.uid ?: error("Not signed in")
         // Write first: if this fails (offline, denied), the snap must stay in the
         // inbox instead of disappearing locally and returning after a restart.
-        firestore.collection("snaps").document(snapId)
-            .collection("keys").document(uid)
-            .update("viewedAtEpochMs", System.currentTimeMillis())
-            .await()
+        val now = System.currentTimeMillis()
+        val snapRef = firestore.collection("snaps").document(snapId)
+        val snap = _snaps.value.firstOrNull { it.id == snapId }
+            ?: error("Snap is not loaded")
+        val batch = firestore.batch()
+        batch.update(
+            snapRef.collection("keys").document(uid),
+            "viewedAtEpochMs",
+            now
+        )
+        batch.set(
+            firestore.collection("seenReceipts").document("${snapId}_$uid"),
+            mapOf(
+                "snapId" to snapId,
+                "uid" to uid,
+                "senderUid" to snap.senderUid,
+                "seenAtEpochMs" to now
+            )
+        )
+        batch.commit().await()
         viewedSnapIds.add(snapId)
         mergeAndRecomputeSnaps(uid)
         rawIncomingSnaps.firstOrNull { it.id == snapId }?.let { snap ->
             notificationPrefs.markSeen(uid, snap.createdAtEpochMs)
         }
+    }
+
+    override suspend fun loadSeenReceipts(snapId: String): Result<List<SeenReceipt>> = runCatching {
+        check(isFirebaseConfigured) { "Firebase is not configured" }
+        firestore.collection("seenReceipts")
+            .whereEqualTo("senderUid", auth.currentUser?.uid ?: error("Not signed in"))
+            .get()
+            .await()
+            .documents
+            .filter { it.getString("snapId") == snapId }
+            .mapNotNull { doc ->
+                val seenAt = doc.getLong("seenAtEpochMs") ?: return@mapNotNull null
+                val receiptUid = doc.getString("uid") ?: return@mapNotNull null
+                SeenReceipt(uid = receiptUid, seenAtEpochMs = seenAt)
+            }
     }
 
     override suspend fun setReaction(snapId: String, reactionId: String?) {

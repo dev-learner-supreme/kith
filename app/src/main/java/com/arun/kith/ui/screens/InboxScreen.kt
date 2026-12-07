@@ -93,7 +93,9 @@ fun InboxScreen(
     onSetReaction: (snapId: String, badge: String?) -> Unit,
     onFindFriends: () -> Unit = {},
     onOpenCamera: () -> Unit = {},
-    onClearInbox: () -> Unit = {}
+    onClearInbox: () -> Unit = {},
+    seenByNames: List<String> = emptyList(),
+    seenByLoaded: Boolean = false
 ) {
     // The inbox is a queue of unopened snaps. Once a snap is viewed it moves out
     // of the inbox and stays available in Memories.
@@ -186,6 +188,8 @@ fun InboxScreen(
             snap = activeSnap,
             currentUid = currentUser.uid,
             isOwnSnap = activeSnap.senderUid == currentUser.uid,
+            seenByNames = seenByNames,
+            seenByLoaded = seenByLoaded,
             decodeResult = activeSnapDecode,
             isDecoding = isDecodingSnap,
             onDismiss = onCloseSnap,
@@ -359,6 +363,8 @@ private fun SnapViewerDialog(
     snap: SnapItem,
     currentUid: String,
     isOwnSnap: Boolean,
+    seenByNames: List<String>,
+    seenByLoaded: Boolean,
     decodeResult: SnapDecodeResult?,
     isDecoding: Boolean,
     onDismiss: () -> Unit,
@@ -502,6 +508,18 @@ private fun SnapViewerDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (isOwnSnap) {
+                                Text(
+                                    text = when {
+                                        seenByNames.size == 1 -> "Seen by ${seenByNames.first()}"
+                                        seenByNames.size > 1 -> "Seen by ${seenByNames.joinToString(", ")}"
+                                        seenByLoaded -> "Not seen yet"
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
                         }
                         if (isOwnSnap && headerReactions.isNotEmpty()) {
                             Row(

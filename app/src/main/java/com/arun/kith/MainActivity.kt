@@ -436,7 +436,9 @@ fun KithRoot(
                             onSetReaction = viewModel::setReaction,
                             onFindFriends = { viewModel.selectTab(KithTab.MEMORIES) },
                             onOpenCamera = { viewModel.selectTab(KithTab.CAMERA) },
-                            onClearInbox = viewModel::clearInbox
+                            onClearInbox = viewModel::clearInbox,
+                            seenByNames = uiState.seenByNames,
+                            seenByLoaded = uiState.seenByLoaded
                         )
                         KithTab.CAMERA -> CameraScreen(
                             draft = uiState.cameraDraft,
