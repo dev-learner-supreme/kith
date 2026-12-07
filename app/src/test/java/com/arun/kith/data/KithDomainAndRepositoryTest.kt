@@ -13,6 +13,7 @@ import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.data.repository.FriendTransactionPlan
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.planAddFriendTransaction
+import com.arun.kith.ui.screens.groupAccentColor
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,6 +23,16 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 class KithDomainAndRepositoryTest {
+
+    @Test
+    fun groupAccentIsStableAndFromThePalette() {
+        val first = groupAccentColor("group_trip")
+        val again = groupAccentColor("group_trip")
+        val other = groupAccentColor("group_family")
+
+        assertThat(first).isEqualTo(again)
+        assertThat(first).isNotEqualTo(other)
+    }
 
     @Test
     fun clampVideoDuration_enforcesThreeSecondLimit() {
