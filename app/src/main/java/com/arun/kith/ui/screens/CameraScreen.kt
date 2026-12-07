@@ -819,37 +819,39 @@ fun CameraScreen(
         }
 
         // Controls row
-        if (draft.capturedBytes == null && pipSupported) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                FilterChip(
-                    selected = selfieOn,
-                    enabled = !isCapturingDual && !isRecording3s,
-                    onClick = {
-                        if (selfieOn) {
-                            onCaptureModeChange(
-                                if (draft.primaryFront) CaptureMode.FRONT else CaptureMode.REAR
+        if (draft.capturedBytes == null) {
+            if (pipSupported) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    FilterChip(
+                        selected = selfieOn,
+                        enabled = !isCapturingDual && !isRecording3s,
+                        onClick = {
+                            if (selfieOn) {
+                                onCaptureModeChange(
+                                    if (draft.primaryFront) CaptureMode.FRONT else CaptureMode.REAR
+                                )
+                            } else {
+                                onSetPrimaryFront(captureMode == CaptureMode.FRONT)
+                                onCaptureModeChange(CaptureMode.BOTH)
+                            }
+                        },
+                        label = { Text("PiP") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Picture in picture"
                             )
-                        } else {
-                            onSetPrimaryFront(captureMode == CaptureMode.FRONT)
-                            onCaptureModeChange(CaptureMode.BOTH)
-                        }
-                    },
-                    label = { Text("PiP") },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.PictureInPictureAlt,
+                        },
+                        modifier = Modifier.semantics {
                             contentDescription = "Picture in picture"
-                        )
-                    },
-                    modifier = Modifier.semantics {
-                        contentDescription = "Picture in picture"
-                    }
-                )
+                        }
+                    )
+                }
             }
 
             Box(
