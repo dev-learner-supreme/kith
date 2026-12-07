@@ -175,21 +175,24 @@ fun KithRoot(
                     viewModel.maybeAutoCheckForUpdates()
                 }
             }
-            when (val auth = authState) {
-        AuthState.Loading, AuthState.SignedOut, is AuthState.InviteRequired,
-        is AuthState.Offline -> {
-            AuthGateScreen(
-                authState = auth,
-                isFirebaseConfigured = viewModel.isFirebaseConfigured,
-                statusMessage = uiState.statusMessage,
-                appIcon = appIcon,
-                onGoogleIdToken = viewModel::signInWithGoogleIdToken,
-                onRedeemInviteCode = viewModel::redeemAppInviteCode,
-                onRetry = viewModel::retrySignIn,
-                onSignOut = viewModel::signOut
-            )
-        }
-        is AuthState.Ready -> {
+            Crossfade(
+                targetState = authState is AuthState.Ready,
+                animationSpec = KithMotion.page(),
+                label = "kith-auth-root"
+            ) { isReady ->
+                if (!isReady) {
+                    AuthGateScreen(
+                        authState = authState,
+                        isFirebaseConfigured = viewModel.isFirebaseConfigured,
+                        statusMessage = uiState.statusMessage,
+                        appIcon = appIcon,
+                        onGoogleIdToken = viewModel::signInWithGoogleIdToken,
+                        onRedeemInviteCode = viewModel::redeemAppInviteCode,
+                        onRetry = viewModel::retrySignIn,
+                        onSignOut = viewModel::signOut
+                    )
+                } else {
+                    val auth = authState as? AuthState.Ready ?: return@Crossfade
             LaunchedEffect(uiState.activeTab) {
                 Diagnostics.breadcrumb("tab:${uiState.activeTab.name}")
             }
@@ -223,7 +226,7 @@ fun KithRoot(
                 val target = if (forcedImeVisible) 0.dp else fullBarHeight
                 animateDpAsState(
                     targetValue = target,
-                    animationSpec = KithMotion.spatial(),
+                    animationSpec = KithMotion.page(),
                     label = "kith-bottom-navigation-height"
                 ).value
             } else {
@@ -348,7 +351,7 @@ fun KithRoot(
                     }
                     Crossfade(
                         targetState = uiState.activeTab,
-                        animationSpec = KithMotion.effects(),
+                        animationSpec = KithMotion.page(),
                         label = "kith-main-tabs"
                     ) { activeTab ->
                         when (activeTab) {
@@ -452,8 +455,8 @@ fun KithRoot(
                 }
             }
         }
-    }
+                }
+            }
         }
-    }
     }
 }
