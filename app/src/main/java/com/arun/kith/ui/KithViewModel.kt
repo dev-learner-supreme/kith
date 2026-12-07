@@ -19,6 +19,7 @@ import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.outbox.PendingSend
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.repository.SyncHealth
 import com.arun.kith.ui.media.SnapMediaCache
@@ -575,6 +576,55 @@ class KithViewModel(
             } else {
                 bytes
             }
+            val pending = PendingSend(
+                id = java.util.UUID.randomUUID().toString(),
+                mediaType = draft.mediaType,
+                primaryBytes = primaryToSend,
+                reactionBytes = draft.reactionBytes,
+                caption = draft.caption,
+                captionDesign = draft.captionDesign,
+                durationMs = draft.capturedDurationMs,
+                pipCorner = draft.pipCorner,
+                recipientFriendUids = recipientFriendUids,
+                groupId = groupId,
+                createdAtEpochMs = System.currentTimeMillis()
+            )
+
+            suspend fun finishDraft(message: String) {
+                _uiState.update {
+                    it.copy(
+                        cameraDraft = CameraDraftState(
+                            mediaType = draft.mediaType,
+                            pipCorner = draft.pipCorner,
+                            primaryFront = draft.primaryFront,
+                            captionDesign = CaptionDesign(),
+                            concurrentDualSupported = draft.concurrentDualSupported
+                        ),
+                        statusMessage = message
+                    )
+                }
+            }
+
+            suspend fun queuePending(reason: String) {
+                repository.enqueuePendingSend(pending).fold(
+                    onSuccess = {
+                        Diagnostics.breadcrumb("send:queued")
+                        finishDraft("$reason It will send when you are online.")
+                    },
+                    onFailure = { err ->
+                        Diagnostics.recordCaughtError("outbox", err)
+                        _uiState.update {
+                            it.copy(statusMessage = "Could not save the snap to the outbox: ${err.message}")
+                        }
+                    }
+                )
+            }
+
+            if (!repository.isNetworkAvailable()) {
+                queuePending("Saved to outbox.")
+                return@launch
+            }
+
             val result = repository.sendSnap(
                 mediaType = draft.mediaType,
                 primaryBytes = primaryToSend,
@@ -589,26 +639,21 @@ class KithViewModel(
             result.fold(
                 onSuccess = {
                     Diagnostics.breadcrumb("send:success")
-                    _uiState.update {
-                        it.copy(
-                            cameraDraft = CameraDraftState(
-                                mediaType = draft.mediaType,
-                                pipCorner = draft.pipCorner,
-                                primaryFront = draft.primaryFront,
-                                captionDesign = CaptionDesign(),
-                                concurrentDualSupported = draft.concurrentDualSupported
-                            ),
-                            statusMessage = if (it.cameraDraft.mediaType == SnapMediaType.VIDEO_PIP) {
-                                "3s clip encrypted and sent"
-                            } else {
-                                "Snap encrypted and sent"
-                            }
-                        )
-                    }
+                    finishDraft(
+                        if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                            "3s clip encrypted and sent"
+                        } else {
+                            "Snap encrypted and sent"
+                        }
+                    )
                 },
                 onFailure = { err ->
-                    Diagnostics.recordCaughtError("send", err)
-                    _uiState.update { it.copy(statusMessage = err.message ?: "Failed to send snap") }
+                    if (repository.isQueueableSendFailure(err)) {
+                        queuePending("Connection lost. Saved to outbox.")
+                    } else {
+                        Diagnostics.recordCaughtError("send", err)
+                        _uiState.update { it.copy(statusMessage = err.message ?: "Failed to send snap") }
+                    }
                 }
             )
         }
