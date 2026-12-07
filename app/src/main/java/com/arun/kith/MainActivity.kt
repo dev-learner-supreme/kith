@@ -65,6 +65,7 @@ import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
+import com.arun.kith.data.prefs.FirstRunPreferences
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -81,6 +82,7 @@ import com.arun.kith.update.UpdateCheckResult
 import com.arun.kith.ui.KithViewModel
 import com.arun.kith.ui.rememberKithHaptics
 import com.arun.kith.ui.screens.AuthGateScreen
+import com.arun.kith.ui.screens.FirstRunScreen
 import com.arun.kith.ui.screens.CameraScreen
 import com.arun.kith.ui.screens.InboxScreen
 import com.arun.kith.ui.screens.MemoriesScreen
@@ -148,7 +150,7 @@ fun KithRoot(
         mutableStateOf(updatePreferences.skippedVersionCode())
     }
     val viewModel: KithViewModel = viewModel(
-        factory = KithViewModel.Factory(repository, themePreferences)
+        factory = KithViewModel.Factory(repository, themePreferences, context.applicationContext)
     )
     LaunchedEffect(Unit) {
         if (captureMode == CaptureMode.FRONT) {
@@ -164,6 +166,15 @@ fun KithRoot(
     val friendMemories by viewModel.friendMemories.collectAsStateWithLifecycle()
     val groupMemories by viewModel.groupMemories.collectAsStateWithLifecycle()
     val syncHealth by viewModel.syncHealth.collectAsStateWithLifecycle()
+
+    val firstRunPreferences = remember(context) { FirstRunPreferences(context) }
+    val readyUid = (authState as? AuthState.Ready)?.user?.uid
+    var firstRunCompleted by remember(readyUid) {
+        mutableStateOf(readyUid == null || firstRunPreferences.hasCompleted(readyUid))
+    }
+    LaunchedEffect(readyUid) {
+        firstRunCompleted = readyUid == null || firstRunPreferences.hasCompleted(readyUid)
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -240,6 +251,16 @@ fun KithRoot(
                     )
                 } else {
                     val auth = authState as? AuthState.Ready ?: return@Crossfade
+                    if (viewModel.isFirebaseConfigured && !firstRunCompleted) {
+                        FirstRunScreen(
+                            onStart = {
+                                firstRunPreferences.markCompleted(auth.user.uid)
+                                firstRunCompleted = true
+                                viewModel.selectTab(KithTab.CAMERA)
+                            }
+                        )
+                        return@Crossfade
+                    }
             LaunchedEffect(uiState.activeTab) {
                 Diagnostics.breadcrumb("tab:${uiState.activeTab.name}")
             }
@@ -412,10 +433,12 @@ fun KithRoot(
                             onCloseSnap = { viewModel.openSnapViewer(null) },
                             onRetryDecrypt = viewModel::retryDecryptActiveSnap,
                             onSnapBack = viewModel::snapBackTo,
-                            onSetReaction = viewModel::setReactionBadge,
+                            onSetReaction = viewModel::setReaction,
                             onFindFriends = { viewModel.selectTab(KithTab.MEMORIES) },
                             onOpenCamera = { viewModel.selectTab(KithTab.CAMERA) },
-                            onClearInbox = viewModel::clearInbox
+                            onClearInbox = viewModel::clearInbox,
+                            seenByNames = uiState.seenByNames,
+                            seenByLoaded = uiState.seenByLoaded
                         )
                         KithTab.CAMERA -> CameraScreen(
                             draft = uiState.cameraDraft,

@@ -12,10 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -94,7 +93,9 @@ fun InboxScreen(
     onSetReaction: (snapId: String, badge: String?) -> Unit,
     onFindFriends: () -> Unit = {},
     onOpenCamera: () -> Unit = {},
-    onClearInbox: () -> Unit = {}
+    onClearInbox: () -> Unit = {},
+    seenByNames: List<String> = emptyList(),
+    seenByLoaded: Boolean = false
 ) {
     // The inbox is a queue of unopened snaps. Once a snap is viewed it moves out
     // of the inbox and stays available in Memories.
@@ -141,19 +142,27 @@ fun InboxScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Text("No snaps waiting", style = MaterialTheme.typography.titleMedium)
+                        Text("Your circle is quiet", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Open the Camera tab to send a dual photo or 3s clip.",
+                            text = "Send the first photo or 3s clip, or invite someone new.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = onFindFriends,
-                            modifier = Modifier.height(44.dp)
-                        ) {
-                            Text("Find friends")
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onOpenCamera,
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text("Open camera")
+                            }
+                            OutlinedButton(
+                                onClick = onFindFriends,
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text("Find friends")
+                            }
                         }
                     }
                 }
@@ -177,7 +186,10 @@ fun InboxScreen(
     if (activeSnap != null) {
         SnapViewerDialog(
             snap = activeSnap,
+            currentUid = currentUser.uid,
             isOwnSnap = activeSnap.senderUid == currentUser.uid,
+            seenByNames = seenByNames,
+            seenByLoaded = seenByLoaded,
             decodeResult = activeSnapDecode,
             isDecoding = isDecodingSnap,
             onDismiss = onCloseSnap,
@@ -294,14 +306,18 @@ private fun SnapInboxCard(
                 }
             }
 
-            val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
-            if (reactionEmoji != null) {
+            val topReaction = KithReactions.top(snap.reactions, snap.reactionBadge)
+            if (topReaction != null) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = reactionEmoji,
+                        text = if (topReaction.second > 1) {
+                            "${topReaction.first.symbol} ${topReaction.second}"
+                        } else {
+                            topReaction.first.symbol
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -345,7 +361,10 @@ private fun SnapInboxCard(
 @Composable
 private fun SnapViewerDialog(
     snap: SnapItem,
+    currentUid: String,
     isOwnSnap: Boolean,
+    seenByNames: List<String>,
+    seenByLoaded: Boolean,
     decodeResult: SnapDecodeResult?,
     isDecoding: Boolean,
     onDismiss: () -> Unit,
@@ -357,7 +376,11 @@ private fun SnapViewerDialog(
     var passphrasePrompt by remember { mutableStateOf("") }
     val haptics = rememberKithHaptics()
     val reactionOptions = KithReactions.curated
-    val selectedReaction = KithReactions.displaySymbol(snap.reactionBadge)
+    val selectedReaction = KithReactions.selectedFor(snap.reactions, currentUid, snap.reactionBadge)
+    val reactionSummary = KithReactions.summary(snap.reactions)
+    val headerReactions = reactionSummary.ifEmpty {
+        KithReactions.top(snap.reactions, snap.reactionBadge)?.let { listOf(it) }.orEmpty()
+    }
     val displayCaption = (decodeResult as? SnapDecodeResult.Ready)?.caption
         ?.takeIf { it.isNotBlank() }
         ?: snap.caption
@@ -485,18 +508,37 @@ private fun SnapViewerDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (isOwnSnap) {
+                                Text(
+                                    text = when {
+                                        seenByNames.size == 1 -> "Seen by ${seenByNames.first()}"
+                                        seenByNames.size > 1 -> "Seen by ${seenByNames.joinToString(", ")}"
+                                        seenByLoaded -> "Not seen yet"
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
                         }
-                        if (isOwnSnap && selectedReaction != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
+                        if (isOwnSnap && headerReactions.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(end = 4.dp)
                             ) {
-                                Text(
-                                    text = selectedReaction,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                headerReactions.take(3).forEach { (option, count) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = if (count > 1) "${option.symbol} $count" else option.symbol,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
@@ -517,19 +559,18 @@ private fun SnapViewerDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             reactionOptions.forEach { option ->
-                                val selected = KithReactions.matches(snap.reactionBadge, option)
+                                val selected = selectedReaction?.id == option.id
                                 FilterChip(
                                     selected = selected,
                                     onClick = {
                                         haptics.selection()
-                                        onSelectReaction(if (selected) null else option.symbol)
+                                        onSelectReaction(if (selected) null else option.id)
                                     },
                                     label = {
                                         Text(
@@ -547,7 +588,7 @@ private fun SnapViewerDialog(
                         Button(
                             onClick = {
                                 haptics.selection()
-                                onSnapBack(selectedReaction)
+                                onSnapBack(selectedReaction?.symbol)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -559,7 +600,7 @@ private fun SnapViewerDialog(
                             if (selectedReaction != null) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = selectedReaction,
+                                    text = selectedReaction.symbol,
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }

@@ -211,10 +211,11 @@ class AuthAndInboxFixesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Add").assertIsNotEnabled()
 
-        composeTestRule.onNodeWithText("Copy JOIN-ABC123")
+        composeTestRule.onNodeWithText("JOIN-ABC123")
             .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Copied JOIN-ABC123").assertExists()
+        composeTestRule.onNodeWithText("Copied to clipboard").assertExists()
+        composeTestRule.onNodeWithText("Share invite").assertIsDisplayed()
 
         composeTestRule.onNode(hasSetTextAction()).performTextInput("KITH-EUKXNX")
         composeTestRule.onNodeWithText("Add").assertIsEnabled()
@@ -296,7 +297,7 @@ class AuthAndInboxFixesTest {
         composeTestRule.onNodeWithText("Clear").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertIsDisplayed()
         assertThat(repo.snaps.value.filter { it.senderUid != "uid_me" }.all { it.viewedByMe }).isTrue()
     }
 
@@ -360,12 +361,12 @@ class AuthAndInboxFixesTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Tanya").assertIsDisplayed()
-        composeTestRule.onNodeWithText("No snaps waiting").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertDoesNotExist()
 
         composeTestRule.runOnUiThread { incoming = incoming.copy(viewedByMe = true) }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("Tanya").assertDoesNotExist()
-        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertIsDisplayed()
     }
 }

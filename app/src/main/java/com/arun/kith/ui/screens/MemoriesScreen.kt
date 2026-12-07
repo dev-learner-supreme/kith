@@ -2,7 +2,10 @@ package com.arun.kith.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -107,6 +110,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
+import com.arun.kith.data.invite.InviteQr
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -141,6 +146,8 @@ import com.arun.kith.ui.MemoryTileState
 import com.arun.kith.ui.MemoryTileStatus
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.media.DecryptedMediaView
+import com.arun.kith.notifications.NotificationPreferences
+import com.arun.kith.notifications.QuietHours
 import com.arun.kith.ui.rememberKithHaptics
 import java.time.Instant
 import java.time.LocalDate
@@ -189,6 +196,7 @@ fun MemoriesScreen(
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
     onSignOut: () -> Unit,
+    onExportMemories: (Uri) -> Unit = {},
     tileStates: Map<String, MemoryTileState> = emptyMap(),
     thumbnailLookup: (String) -> Bitmap? = { null },
     decodedLookup: (String) -> SnapDecodeResult.Ready? = { null },
@@ -408,6 +416,7 @@ fun MemoriesScreen(
             onCheckForUpdate = onCheckForUpdate,
             onInstallUpdate = onInstallUpdate,
             onSignOut = onSignOut,
+            onExportMemories = onExportMemories,
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -472,6 +481,8 @@ private fun MemoryBubbleCard(
     bubble: MemoryBubble,
     onClick: () -> Unit
 ) {
+    val isGroup = bubble.id.startsWith("group_")
+    val accent = if (isGroup) groupAccentColor(bubble.id) else null
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -494,10 +505,11 @@ private fun MemoryBubbleCard(
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(
-                                if (index == 0) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
+                                when {
+                                    accent != null && index == 0 -> accent.copy(alpha = 0.72f)
+                                    accent != null -> accent.copy(alpha = 0.42f)
+                                    index == 0 -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
                                 }
                             )
                             .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
@@ -574,6 +586,14 @@ private fun MemoryBubbleDetailView(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Column(modifier = Modifier.weight(1f)) {
+                if (bubble.id.startsWith("group_")) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(groupAccentColor(bubble.id))
+                    )
+                }
                 Text(
                     text = bubble.title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -746,7 +766,7 @@ private fun MemoryPhotoTile(
     thumbnail: Bitmap?,
     onClick: () -> Unit
 ) {
-    val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
+    val topReaction = KithReactions.top(snap.reactions, snap.reactionBadge)
     val tileCaption = tile?.caption?.takeIf { it.isNotBlank() } ?: snap.caption
 
     Box(
@@ -848,7 +868,7 @@ private fun MemoryPhotoTile(
             }
         }
 
-        if (reactionEmoji != null) {
+        if (topReaction != null) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = Color(0xAA11111A),
@@ -857,7 +877,11 @@ private fun MemoryPhotoTile(
                     .padding(4.dp)
             ) {
                 Text(
-                    text = reactionEmoji,
+                    text = if (topReaction.second > 1) {
+                        "${topReaction.first.symbol} ${topReaction.second}"
+                    } else {
+                        topReaction.first.symbol
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                 )
@@ -1036,7 +1060,10 @@ private fun MemoryGalleryViewerDialog(
                     modifier = Modifier.align(Alignment.TopCenter)
                 ) {
                     val activeSnap = snaps[pagerState.currentPage.coerceIn(0, snaps.lastIndex)]
-                    val activeReaction = KithReactions.displaySymbol(activeSnap.reactionBadge)
+                    val activeReaction = KithReactions.top(
+                        activeSnap.reactions,
+                        activeSnap.reactionBadge
+                    )
                     // Light or very tall images used to sit under this header and hide
                     // the white text. A dark fade above the row keeps the sender, date,
                     // counter and close button readable on any image.
@@ -1081,7 +1108,11 @@ private fun MemoryGalleryViewerDialog(
                                 modifier = Modifier.padding(end = 4.dp)
                             ) {
                                 Text(
-                                    text = activeReaction,
+                                    text = if (activeReaction.second > 1) {
+                                        "${activeReaction.first.symbol} ${activeReaction.second}"
+                                    } else {
+                                        activeReaction.first.symbol
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
@@ -1096,6 +1127,17 @@ private fun MemoryGalleryViewerDialog(
             }
         }
     }
+}
+
+/** Stable accent per group so groups have a small, quiet identity. */
+internal fun groupAccentColor(seed: String): Color {
+    val palette = listOf(
+        Color(0xFFC8B6FF),
+        Color(0xFFE8B4D8),
+        Color(0xFF9FD8C4),
+        Color(0xFFF0C987)
+    )
+    return palette[(seed.hashCode() and Int.MAX_VALUE) % palette.size]
 }
 
 internal fun groupSnapsByDayLabel(
@@ -1148,7 +1190,13 @@ private fun ManageFriendsSheet(
     }
     var codeInput by remember { mutableStateOf("") }
     var copiedInvite by remember(generatedInviteCode) { mutableStateOf(false) }
+    val inviteQr = remember(generatedInviteCode) {
+        generatedInviteCode?.takeIf { it.isNotBlank() }?.let { InviteQr.bitmap(it) }
+    }
     var passphraseTarget by remember { mutableStateOf<Friend?>(null) }
+    val displayedStatus = statusMessage?.takeUnless {
+        !generatedInviteCode.isNullOrBlank() && it.startsWith("Invite code ", ignoreCase = true)
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -1177,46 +1225,108 @@ private fun ManageFriendsSheet(
                 color = MaterialTheme.colorScheme.primary
             )
 
+            val hasInvite = !generatedInviteCode.isNullOrBlank()
             Card(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Invite Someone to Kith", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Generate a single-use invite code so any friend you choose can unlock the app.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = onCreateInviteCode,
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Generate Invite Code")
+                        Text(
+                            text = "Invite a friend",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasInvite) {
+                            TextButton(onClick = onCreateInviteCode) {
+                                Text("New code")
+                            }
+                        }
                     }
-                    AnimatedVisibility(
-                        visible = !generatedInviteCode.isNullOrBlank(),
-                        enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
-                        exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
-                    ) {
-                        OutlinedButton(
+
+                    if (!hasInvite) {
+                        Text(
+                            text = "Single-use code, expires in seven days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onCreateInviteCode,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Generate invite")
+                        }
+                    } else {
+                        val codeText = generatedInviteCode.orEmpty()
+                        inviteQr?.let { qr ->
+                            Image(
+                                bitmap = qr.asImageBitmap(),
+                                contentDescription = "Invite QR code",
+                                modifier = Modifier
+                                    .size(156.dp)
+                                    .background(Color.White)
+                                    .padding(6.dp)
+                            )
+                        }
+                        Text(
+                            text = codeText,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", codeText))
+                                    copiedInvite = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            text = if (copiedInvite) "Copied to clipboard" else "Tap the code to copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
                             onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(
-                                    ClipData.newPlainText("Kith invite code", generatedInviteCode.orEmpty())
-                                )
-                                copiedInvite = true
+                                val shareText =
+                                    "Join me on Kith. Use invite code $codeText. It is single-use and expires in 7 days."
+                                val qr = inviteQr
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    if (qr != null) {
+                                        val dir = java.io.File(context.cacheDir, "invite-cards").apply { mkdirs() }
+                                        val file = java.io.File(dir, "$codeText.png")
+                                        file.outputStream().use { out ->
+                                            qr.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, out)
+                                        }
+                                        type = "image/png"
+                                        putExtra(
+                                            Intent.EXTRA_STREAM,
+                                            FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file
+                                            )
+                                        )
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    } else {
+                                        type = "text/plain"
+                                    }
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share invite"))
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            val codeText = generatedInviteCode.orEmpty()
-                            Text(if (copiedInvite) "Copied $codeText" else "Copy $codeText")
+                            Text("Share invite")
                         }
                     }
                 }
@@ -1249,11 +1359,11 @@ private fun ManageFriendsSheet(
             }
 
             AnimatedVisibility(
-                visible = !statusMessage.isNullOrBlank(),
+                visible = !displayedStatus.isNullOrBlank(),
                 enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
                 exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
             ) {
-                val msg = statusMessage.orEmpty()
+                val msg = displayedStatus.orEmpty()
                 val isError = msg.contains("could not", ignoreCase = true) ||
                     msg.contains("cannot", ignoreCase = true) ||
                     msg.contains("no allowlisted", ignoreCase = true) ||
@@ -1488,12 +1598,19 @@ private fun SettingsAndUpdateSheet(
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
     onSignOut: () -> Unit,
+    onExportMemories: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var driveError by remember { mutableStateOf<String?>(null) }
     var isConnectingDrive by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) onExportMemories(uri)
+    }
 
     val driveConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -1634,8 +1751,123 @@ private fun SettingsAndUpdateSheet(
                     }
                     Switch(
                         checked = hapticsEnabled,
+                        modifier = Modifier.testTag("haptics-switch"),
                         onCheckedChange = onSetHapticsEnabled
                     )
+                }
+            }
+
+            val notificationPrefs = remember { NotificationPreferences(context) }
+            var quietEnabled by remember { mutableStateOf(notificationPrefs.quietHoursEnabled()) }
+            var quietStart by remember { mutableStateOf(notificationPrefs.quietStartMinutes()) }
+            var quietEnd by remember { mutableStateOf(notificationPrefs.quietEndMinutes()) }
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Quiet hours", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Pause new-snap notifications inside this window.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = quietEnabled,
+                            modifier = Modifier.testTag("quiet-hours-switch"),
+                            onCheckedChange = {
+                                quietEnabled = it
+                                notificationPrefs.setQuietHoursEnabled(it)
+                            }
+                        )
+                    }
+                    if (quietEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            quietStart = hour * 60 + minute
+                                            notificationPrefs.setQuietStartMinutes(quietStart)
+                                        },
+                                        quietStart / 60,
+                                        quietStart % 60,
+                                        true
+                                    ).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("From ${QuietHours.format(quietStart)}")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            quietEnd = hour * 60 + minute
+                                            notificationPrefs.setQuietEndMinutes(quietEnd)
+                                        },
+                                        quietEnd / 60,
+                                        quietEnd % 60,
+                                        true
+                                    ).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("To ${QuietHours.format(quietEnd)}")
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Outside quiet hours Kith sends one summary for new snaps.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Export my memories", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Writes every moment this phone can decrypt to a plaintext zip. Keep it somewhere safe.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { exportLauncher.launch("kith-memories.zip") },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text("Export to zip")
+                    }
                 }
             }
 

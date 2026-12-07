@@ -57,6 +57,23 @@ class KithNotificationsTest {
     }
 
     @Test
+    fun quietHoursSuppressTheNotificationWithoutAdvancingTheCaller() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val prefs = NotificationPreferences(context)
+        prefs.setQuietHoursEnabled(true)
+        prefs.setQuietStartMinutes(22 * 60)
+        prefs.setQuietEndMinutes(7 * 60)
+
+        assertThat(
+            KithNotifications.postNewSnaps(context, 1, "Ria", nowMinutes = 23 * 60)
+        ).isFalse()
+        assertThat(
+            KithNotifications.postNewSnaps(context, 1, "Ria", nowMinutes = 12 * 60)
+        ).isTrue()
+    }
+
+    @Test
     fun cancelRemovesTheSummary() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)

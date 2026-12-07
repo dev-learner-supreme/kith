@@ -1,6 +1,7 @@
 package com.arun.kith.ui
 
 import android.content.Context
+
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -19,6 +20,8 @@ import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.export.MemoryExporter
+import com.arun.kith.data.outbox.PendingSend
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.repository.SyncHealth
 import com.arun.kith.ui.media.SnapMediaCache
@@ -98,6 +101,8 @@ data class KithUiState(
     val activeSnapViewerId: String? = null,
     val activeSnapDecode: SnapDecodeResult? = null,
     val isDecodingSnap: Boolean = false,
+    val seenByNames: List<String> = emptyList(),
+    val seenByLoaded: Boolean = false,
     val generatedInviteCode: String? = null,
     val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
     val paletteStyle: PaletteStyle = PaletteStyle.PASTEL_PURPLE,
@@ -115,7 +120,8 @@ class KithViewModel(
     private val updater: GitHubReleaseUpdater = GitHubReleaseUpdater(),
     private val updateChecker: suspend (String, Int) -> UpdateCheckResult =
         { url, code -> updater.checkForUpdate(url, code) },
-    private val mediaCache: SnapMediaCache = SnapMediaCache()
+    private val mediaCache: SnapMediaCache = SnapMediaCache(),
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private var autoUpdateCheckStarted = false
@@ -346,6 +352,39 @@ class KithViewModel(
         }
     }
 
+    fun exportMemories(uri: android.net.Uri) {
+        val context = appContext ?: return
+        val currentSnaps = snaps.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Exporting ${currentSnaps.size} moments...") }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Could not open the export file")
+                    stream.use { MemoryExporter.write(repository, currentSnaps, it) }
+                }
+            }
+            result.fold(
+                onSuccess = { export ->
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = buildString {
+                                append("Exported ${export.exported} moments")
+                                if (export.skipped > 0) append(", skipped ${export.skipped}")
+                            }
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    Diagnostics.recordCaughtError("export", err)
+                    _uiState.update {
+                        it.copy(statusMessage = err.message ?: "Export failed")
+                    }
+                }
+            )
+        }
+    }
+
     fun refreshInbox() {
         viewModelScope.launch { repository.refreshIncomingSnaps() }
     }
@@ -386,7 +425,9 @@ class KithViewModel(
             it.copy(
                 activeSnapViewerId = snapId,
                 activeSnapDecode = null,
-                isDecodingSnap = snapId != null
+                isDecodingSnap = snapId != null,
+                seenByNames = emptyList(),
+                seenByLoaded = snapId == null
             )
         }
         if (snapId != null) {
@@ -394,6 +435,26 @@ class KithViewModel(
                 repository.markSnapViewed(snapId)
                 val snap = snaps.value.firstOrNull { it.id == snapId }
                 if (snap != null) {
+                    val me = (authState.value as? AuthState.Ready)?.user?.uid
+                    if (me != null && snap.senderUid == me) {
+                        viewModelScope.launch {
+                            repository.loadSeenReceipts(snapId).onSuccess { receipts ->
+                                val names = receipts.map { receipt ->
+                                    friends.value.firstOrNull { it.uid == receipt.uid }?.displayName
+                                        ?: "A friend"
+                                }.distinct()
+                                if (_uiState.value.activeSnapViewerId == snapId) {
+                                    _uiState.update {
+                                        it.copy(seenByNames = names, seenByLoaded = true)
+                                    }
+                                }
+                            }.onFailure {
+                                if (_uiState.value.activeSnapViewerId == snapId) {
+                                    _uiState.update { it.copy(seenByLoaded = true) }
+                                }
+                            }
+                        }
+                    }
                     val decoded = repository.loadSnapMedia(snap)
                     if (decoded is SnapDecodeResult.Error) {
                         Diagnostics.recordCaughtError(
@@ -606,6 +667,55 @@ class KithViewModel(
             } else {
                 bytes
             }
+            val pending = PendingSend(
+                id = java.util.UUID.randomUUID().toString(),
+                mediaType = draft.mediaType,
+                primaryBytes = primaryToSend,
+                reactionBytes = draft.reactionBytes,
+                caption = draft.caption,
+                captionDesign = draft.captionDesign,
+                durationMs = draft.capturedDurationMs,
+                pipCorner = draft.pipCorner,
+                recipientFriendUids = recipientFriendUids,
+                groupId = groupId,
+                createdAtEpochMs = System.currentTimeMillis()
+            )
+
+            suspend fun finishDraft(message: String) {
+                _uiState.update {
+                    it.copy(
+                        cameraDraft = CameraDraftState(
+                            mediaType = draft.mediaType,
+                            pipCorner = draft.pipCorner,
+                            primaryFront = draft.primaryFront,
+                            captionDesign = CaptionDesign(),
+                            concurrentDualSupported = draft.concurrentDualSupported
+                        ),
+                        statusMessage = message
+                    )
+                }
+            }
+
+            suspend fun queuePending(reason: String) {
+                repository.enqueuePendingSend(pending).fold(
+                    onSuccess = {
+                        Diagnostics.breadcrumb("send:queued")
+                        finishDraft("$reason It will send when you are online.")
+                    },
+                    onFailure = { err ->
+                        Diagnostics.recordCaughtError("outbox", err)
+                        _uiState.update {
+                            it.copy(statusMessage = "Could not save the snap to the outbox: ${err.message}")
+                        }
+                    }
+                )
+            }
+
+            if (!repository.isNetworkAvailable()) {
+                queuePending("Saved to outbox.")
+                return@launch
+            }
+
             val result = repository.sendSnap(
                 mediaType = draft.mediaType,
                 primaryBytes = primaryToSend,
@@ -620,26 +730,21 @@ class KithViewModel(
             result.fold(
                 onSuccess = {
                     Diagnostics.breadcrumb("send:success")
-                    _uiState.update {
-                        it.copy(
-                            cameraDraft = CameraDraftState(
-                                mediaType = draft.mediaType,
-                                pipCorner = draft.pipCorner,
-                                primaryFront = draft.primaryFront,
-                                captionDesign = CaptionDesign(),
-                                concurrentDualSupported = draft.concurrentDualSupported
-                            ),
-                            statusMessage = if (it.cameraDraft.mediaType == SnapMediaType.VIDEO_PIP) {
-                                "3s clip encrypted and sent"
-                            } else {
-                                "Snap encrypted and sent"
-                            }
-                        )
-                    }
+                    finishDraft(
+                        if (draft.mediaType == SnapMediaType.VIDEO_PIP) {
+                            "3s clip encrypted and sent"
+                        } else {
+                            "Snap encrypted and sent"
+                        }
+                    )
                 },
                 onFailure = { err ->
-                    Diagnostics.recordCaughtError("send", err)
-                    _uiState.update { it.copy(statusMessage = err.message ?: "Failed to send snap") }
+                    if (repository.isQueueableSendFailure(err)) {
+                        queuePending("Connection lost. Saved to outbox.")
+                    } else {
+                        Diagnostics.recordCaughtError("send", err)
+                        _uiState.update { it.copy(statusMessage = err.message ?: "Failed to send snap") }
+                    }
                 }
             )
         }
@@ -786,9 +891,9 @@ class KithViewModel(
         }
     }
 
-    fun setReactionBadge(snapId: String, badge: String?) {
+    fun setReaction(snapId: String, reactionId: String?) {
         viewModelScope.launch {
-            repository.setReactionBadge(snapId, badge)
+            repository.setReaction(snapId, reactionId)
         }
     }
 
@@ -905,11 +1010,12 @@ class KithViewModel(
 
     class Factory(
         private val repository: KithRepository,
-        private val themePreferences: ThemePreferences? = null
+        private val themePreferences: ThemePreferences? = null,
+        private val appContext: Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return KithViewModel(repository, themePreferences) as T
+            return KithViewModel(repository, themePreferences, appContext = appContext) as T
         }
     }
 }

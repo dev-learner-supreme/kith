@@ -13,6 +13,7 @@ import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.data.repository.FriendTransactionPlan
 import com.arun.kith.data.repository.InMemoryKithRepository
 import com.arun.kith.data.repository.planAddFriendTransaction
+import com.arun.kith.ui.screens.groupAccentColor
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,6 +23,34 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 class KithDomainAndRepositoryTest {
+
+    @Test
+    fun removingFriendAlsoDropsTheirStoredPassphrase() = runTest {
+        val vault = InMemoryFriendVault()
+        val repo = InMemoryKithRepository(
+            vault = vault,
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        repo.setFriendPassphrase("uid_dev", listOf("remove", "fixture").joinToString("-"))
+        assertThat(vault.hasPassphrase("uid_dev")).isTrue()
+
+        repo.removeFriend("uid_dev").getOrThrow()
+
+        assertThat(vault.hasPassphrase("uid_dev")).isFalse()
+        assertThat(repo.friends.value.first { it.uid == "uid_dev" }.status)
+            .isEqualTo(FriendStatus.REMOVED)
+    }
+
+    @Test
+    fun groupAccentIsStableAndFromThePalette() {
+        val first = groupAccentColor("group_trip")
+        val again = groupAccentColor("group_trip")
+        val other = groupAccentColor("group_family")
+
+        assertThat(first).isEqualTo(again)
+        assertThat(first).isNotEqualTo(other)
+    }
 
     @Test
     fun clampVideoDuration_enforcesThreeSecondLimit() {
@@ -89,6 +118,35 @@ class KithDomainAndRepositoryTest {
             groupId = null
         ).getOrThrow()
         assertThat(dual.hasPip).isTrue()
+    }
+
+    @Test
+    fun setReactionStoresOneEntryPerRecipient() = runTest {
+        val repo = InMemoryKithRepository(
+            vault = InMemoryFriendVault(),
+            crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
+            seedSampleData = true
+        )
+        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val sent = repo.sendSnap(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            primaryBytes = ByteArray(16) { 1 },
+            reactionBytes = null,
+            caption = "Reaction target",
+            captionDesign = CaptionDesign(),
+            durationMs = 0L,
+            pipCorner = PipCorner.TOP_LEFT,
+            recipientFriendUids = listOf("uid_dev"),
+            groupId = null
+        ).getOrThrow()
+
+        repo.setReaction(sent.id, "heart")
+        val reacted = repo.snaps.value.first { it.id == sent.id }
+        assertThat(reacted.reactions["uid_me"]).isEqualTo("heart")
+
+        repo.setReaction(sent.id, null)
+        val cleared = repo.snaps.value.first { it.id == sent.id }
+        assertThat(cleared.reactions).doesNotContainKey("uid_me")
     }
 
     @Test

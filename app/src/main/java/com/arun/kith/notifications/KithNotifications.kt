@@ -60,8 +60,21 @@ object KithNotifications {
      * system. A false result means the caller must not advance its last-seen
      * marker, so a missed snap is retried after the user grants permission.
      */
-    fun postNewSnaps(context: Context, count: Int, latestSenderName: String): Boolean {
+    fun postNewSnaps(
+        context: Context,
+        count: Int,
+        latestSenderName: String,
+        nowMinutes: Int? = null
+    ): Boolean {
         if (count <= 0 || !canPost(context)) return false
+        val prefs = NotificationPreferences(context)
+        val quiet = if (nowMinutes == null) {
+            prefs.isQuietNow()
+        } else {
+            prefs.quietHoursEnabled() &&
+                QuietHours.isQuiet(nowMinutes, prefs.quietStartMinutes(), prefs.quietEndMinutes())
+        }
+        if (quiet) return false
         ensureChannel(context)
 
         val title = if (count == 1) "New snap from $latestSenderName" else "$count new snaps"
@@ -86,6 +99,7 @@ object KithNotifications {
             .setContentText(text)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
+            .setGroup(CHANNEL_ID)
             .setOnlyAlertOnce(count > 1)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
