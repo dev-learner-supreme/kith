@@ -26,11 +26,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -588,7 +588,7 @@ class KithVisualAuditTest {
         composeTestRule.onNodeWithContentDescription("Settings and Updates").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.onNode(isToggleable()).performClick()
+        composeTestRule.onNodeWithTag("haptics-switch").performClick()
         captureFrames("animation-haptics-toggle", frameCount = 8, rootView = hostView)
     }
 

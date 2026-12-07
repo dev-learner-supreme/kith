@@ -2,6 +2,7 @@ package com.arun.kith.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.TimePickerDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -141,6 +142,8 @@ import com.arun.kith.ui.MemoryTileState
 import com.arun.kith.ui.MemoryTileStatus
 import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.media.DecryptedMediaView
+import com.arun.kith.notifications.NotificationPreferences
+import com.arun.kith.notifications.QuietHours
 import com.arun.kith.ui.rememberKithHaptics
 import java.time.Instant
 import java.time.LocalDate
@@ -1645,7 +1648,95 @@ private fun SettingsAndUpdateSheet(
                     }
                     Switch(
                         checked = hapticsEnabled,
+                        modifier = Modifier.testTag("haptics-switch"),
                         onCheckedChange = onSetHapticsEnabled
+                    )
+                }
+            }
+
+            val notificationPrefs = remember { NotificationPreferences(context) }
+            var quietEnabled by remember { mutableStateOf(notificationPrefs.quietHoursEnabled()) }
+            var quietStart by remember { mutableStateOf(notificationPrefs.quietStartMinutes()) }
+            var quietEnd by remember { mutableStateOf(notificationPrefs.quietEndMinutes()) }
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Quiet hours", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Pause new-snap notifications inside this window.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = quietEnabled,
+                            modifier = Modifier.testTag("quiet-hours-switch"),
+                            onCheckedChange = {
+                                quietEnabled = it
+                                notificationPrefs.setQuietHoursEnabled(it)
+                            }
+                        )
+                    }
+                    if (quietEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            quietStart = hour * 60 + minute
+                                            notificationPrefs.setQuietStartMinutes(quietStart)
+                                        },
+                                        quietStart / 60,
+                                        quietStart % 60,
+                                        true
+                                    ).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("From ${QuietHours.format(quietStart)}")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            quietEnd = hour * 60 + minute
+                                            notificationPrefs.setQuietEndMinutes(quietEnd)
+                                        },
+                                        quietEnd / 60,
+                                        quietEnd % 60,
+                                        true
+                                    ).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("To ${QuietHours.format(quietEnd)}")
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Outside quiet hours Kith sends one summary for new snaps.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
