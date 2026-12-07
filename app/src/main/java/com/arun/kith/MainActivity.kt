@@ -4,10 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +41,9 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arun.kith.data.model.AuthState
@@ -129,6 +139,7 @@ fun KithRoot(
     val snaps by viewModel.snaps.collectAsStateWithLifecycle()
     val friendMemories by viewModel.friendMemories.collectAsStateWithLifecycle()
     val groupMemories by viewModel.groupMemories.collectAsStateWithLifecycle()
+    val syncHealth by viewModel.syncHealth.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.statusMessage) {
@@ -294,6 +305,47 @@ fun KithRoot(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
+                    AnimatedVisibility(
+                        visible = !syncHealth.isHealthy,
+                        enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+                        exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects()),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .zIndex(2f)
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = if (syncHealth.hasPermanentFailure) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            tonalElevation = 4.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = syncHealth.summaryMessage() ?: "Syncing...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (syncHealth.hasPermanentFailure) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = viewModel::retrySync) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
                     Crossfade(
                         targetState = uiState.activeTab,
                         animationSpec = KithMotion.effects(),

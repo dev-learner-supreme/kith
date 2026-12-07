@@ -18,6 +18,7 @@ import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.data.repository.KithRepository
+import com.arun.kith.data.repository.SyncHealth
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.PaletteStyle
 import com.arun.kith.ui.theme.ThemePreferences
@@ -92,6 +93,7 @@ class KithViewModel(
     val snaps: StateFlow<List<SnapItem>> = repository.snaps
     val friendMemories: StateFlow<List<MemoryBubble>> = repository.friendMemories
     val groupMemories: StateFlow<List<MemoryBubble>> = repository.groupMemories
+    val syncHealth: StateFlow<SyncHealth> = repository.syncHealth
     val isFirebaseConfigured: Boolean = repository.isFirebaseConfigured
 
     private val _uiState = MutableStateFlow(
@@ -121,6 +123,10 @@ class KithViewModel(
 
     fun openBubble(bubbleId: String?) {
         _uiState.update { it.copy(selectedBubbleId = bubbleId) }
+    }
+
+    fun retrySync() {
+        repository.retrySync()
     }
 
     fun openSnapViewer(snapId: String?) {
