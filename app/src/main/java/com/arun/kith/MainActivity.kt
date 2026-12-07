@@ -65,6 +65,7 @@ import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.data.prefs.CameraPreferences
 import com.arun.kith.data.prefs.UpdatePreferences
 import com.arun.kith.data.prefs.CaptureMode
+import com.arun.kith.data.prefs.FirstRunPreferences
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -81,6 +82,7 @@ import com.arun.kith.update.UpdateCheckResult
 import com.arun.kith.ui.KithViewModel
 import com.arun.kith.ui.rememberKithHaptics
 import com.arun.kith.ui.screens.AuthGateScreen
+import com.arun.kith.ui.screens.FirstRunScreen
 import com.arun.kith.ui.screens.CameraScreen
 import com.arun.kith.ui.screens.InboxScreen
 import com.arun.kith.ui.screens.MemoriesScreen
@@ -165,6 +167,15 @@ fun KithRoot(
     val groupMemories by viewModel.groupMemories.collectAsStateWithLifecycle()
     val syncHealth by viewModel.syncHealth.collectAsStateWithLifecycle()
 
+    val firstRunPreferences = remember(context) { FirstRunPreferences(context) }
+    val readyUid = (authState as? AuthState.Ready)?.user?.uid
+    var firstRunCompleted by remember(readyUid) {
+        mutableStateOf(readyUid == null || firstRunPreferences.hasCompleted(readyUid))
+    }
+    LaunchedEffect(readyUid) {
+        firstRunCompleted = readyUid == null || firstRunPreferences.hasCompleted(readyUid)
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -240,6 +251,16 @@ fun KithRoot(
                     )
                 } else {
                     val auth = authState as? AuthState.Ready ?: return@Crossfade
+                    if (viewModel.isFirebaseConfigured && !firstRunCompleted) {
+                        FirstRunScreen(
+                            onStart = {
+                                firstRunPreferences.markCompleted(auth.user.uid)
+                                firstRunCompleted = true
+                                viewModel.selectTab(KithTab.CAMERA)
+                            }
+                        )
+                        return@Crossfade
+                    }
             LaunchedEffect(uiState.activeTab) {
                 Diagnostics.breadcrumb("tab:${uiState.activeTab.name}")
             }

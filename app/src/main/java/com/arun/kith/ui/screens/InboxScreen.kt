@@ -140,19 +140,27 @@ fun InboxScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Text("No snaps waiting", style = MaterialTheme.typography.titleMedium)
+                        Text("Your circle is quiet", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Open the Camera tab to send a dual photo or 3s clip.",
+                            text = "Send the first photo or 3s clip, or invite someone new.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = onFindFriends,
-                            modifier = Modifier.height(44.dp)
-                        ) {
-                            Text("Find friends")
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onOpenCamera,
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text("Open camera")
+                            }
+                            OutlinedButton(
+                                onClick = onFindFriends,
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text("Find friends")
+                            }
                         }
                     }
                 }

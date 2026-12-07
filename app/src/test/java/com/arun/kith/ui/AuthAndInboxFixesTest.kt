@@ -296,7 +296,7 @@ class AuthAndInboxFixesTest {
         composeTestRule.onNodeWithText("Clear").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertIsDisplayed()
         assertThat(repo.snaps.value.filter { it.senderUid != "uid_me" }.all { it.viewedByMe }).isTrue()
     }
 
@@ -360,12 +360,12 @@ class AuthAndInboxFixesTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Tanya").assertIsDisplayed()
-        composeTestRule.onNodeWithText("No snaps waiting").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertDoesNotExist()
 
         composeTestRule.runOnUiThread { incoming = incoming.copy(viewedByMe = true) }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("Tanya").assertDoesNotExist()
-        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Your circle is quiet").assertIsDisplayed()
     }
 }

@@ -195,7 +195,7 @@ class MotionPolishTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+        composeRule.onNodeWithText("Your circle is quiet").assertIsDisplayed()
 
         composeRule.runOnUiThread {
             snaps = listOf(
@@ -211,6 +211,6 @@ class MotionPolishTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Ria").assertIsDisplayed()
-        assertThat(composeRule.onAllNodesWithText("No snaps waiting").fetchSemanticsNodes()).isEmpty()
+        assertThat(composeRule.onAllNodesWithText("Your circle is quiet").fetchSemanticsNodes()).isEmpty()
     }
 }
