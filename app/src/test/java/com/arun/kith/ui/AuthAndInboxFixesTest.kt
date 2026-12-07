@@ -211,10 +211,11 @@ class AuthAndInboxFixesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Add").assertIsNotEnabled()
 
-        composeTestRule.onNodeWithText("Copy JOIN-ABC123")
+        composeTestRule.onNodeWithText("JOIN-ABC123")
             .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Copied JOIN-ABC123").assertExists()
+        composeTestRule.onNodeWithText("Copied to clipboard").assertExists()
+        composeTestRule.onNodeWithText("Share invite").assertIsDisplayed()
 
         composeTestRule.onNode(hasSetTextAction()).performTextInput("KITH-EUKXNX")
         composeTestRule.onNodeWithText("Add").assertIsEnabled()
