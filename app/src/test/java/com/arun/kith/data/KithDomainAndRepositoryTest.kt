@@ -62,7 +62,8 @@ class KithDomainAndRepositoryTest {
             crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
             seedSampleData = true
         )
-        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val fixturePassphrase = java.util.UUID.randomUUID().toString()
+        repo.setFriendPassphrase("uid_dev", fixturePassphrase)
 
         val flat = repo.sendSnap(
             mediaType = SnapMediaType.DUAL_PHOTO,
@@ -98,7 +99,8 @@ class KithDomainAndRepositoryTest {
             crypto = KithEnvelopeCrypto(defaultIterations = 1_000),
             seedSampleData = true
         )
-        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val fixturePassphrase = java.util.UUID.randomUUID().toString()
+        repo.setFriendPassphrase("uid_dev", fixturePassphrase)
         val sent = repo.sendSnap(
             mediaType = SnapMediaType.DUAL_PHOTO,
             primaryBytes = ByteArray(16) { 1 },
@@ -210,7 +212,8 @@ class KithDomainAndRepositoryTest {
         )
         assertThat(res.isFailure).isTrue()
 
-        repo.setFriendPassphrase("uid_dev", "dev-secret-99")
+        val fixturePassphrase = java.util.UUID.randomUUID().toString()
+        repo.setFriendPassphrase("uid_dev", fixturePassphrase)
         val retry = repo.sendSnap(
             mediaType = SnapMediaType.DUAL_PHOTO,
             primaryBytes = ByteArray(32) { 1 },
