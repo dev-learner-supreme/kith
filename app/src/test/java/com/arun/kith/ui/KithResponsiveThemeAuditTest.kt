@@ -2,10 +2,15 @@ package com.arun.kith.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.view.View
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,7 +22,11 @@ import com.arun.kith.crypto.InMemoryFriendVault
 import com.arun.kith.crypto.KithEnvelopeCrypto
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.repository.InMemoryKithRepository
+import com.arun.kith.camera.DualSnapComposer
+import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.ui.screens.AuthGateScreen
+import com.arun.kith.ui.screens.CameraScreen
+import com.arun.kith.ui.screens.PhotoAdjustSheet
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.KithTheme
 import com.arun.kith.ui.theme.PaletteStyle
@@ -112,6 +121,122 @@ class KithResponsiveThemeAuditTest {
         capture("lavender-dark-camera", hostView)
         composeTestRule.onNodeWithText("Memories").performClick()
         capture("lavender-dark-memories", hostView)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun authGateAcrossAppearanceModes() {
+        var mode by mutableStateOf(AppearanceMode.SYSTEM)
+        var hostView: View? = null
+        composeTestRule.setContent {
+            hostView = LocalView.current.rootView
+            KithTheme(mode, PaletteStyle.PASTEL_PURPLE) {
+                AuthGateScreen(
+                    authState = AuthState.SignedOut,
+                    isFirebaseConfigured = true,
+                    statusMessage = null,
+                    onGoogleIdToken = {},
+                    onRedeemInviteCode = {},
+                    onRetry = {},
+                    onSignOut = {}
+                )
+            }
+        }
+        capture("theme-system-auth", hostView)
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.LIGHT }
+        composeTestRule.waitForIdle()
+        capture("theme-light-auth", hostView)
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.DARK }
+        composeTestRule.waitForIdle()
+        capture("theme-dark-auth", hostView)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun captionEditBarAcrossAppearanceModes() {
+        val bmp = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(96, 128, 112))
+        }
+        val photo = DualSnapComposer.bitmapToJpegBytes(bmp)
+        bmp.recycle()
+        var mode by mutableStateOf(AppearanceMode.SYSTEM)
+        var hostView: View? = null
+        val draft = CameraDraftState(
+            mediaType = SnapMediaType.DUAL_PHOTO,
+            capturedBytes = photo,
+            caption = "Screenshots sharing works!"
+        )
+        composeTestRule.setContent {
+            hostView = LocalView.current.rootView
+            KithTheme(mode, PaletteStyle.PASTEL_PURPLE) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                CameraScreen(
+                    draft = draft,
+                    friends = emptyList(),
+                    groups = emptyList(),
+                    driveConnected = true,
+                    onOpenDriveSettings = {},
+                    onMediaTypeChange = {},
+                    onToggleCamera = {},
+                    onTogglePipCorner = {},
+                    onConcurrentSupportDetected = {},
+                    onCaptionChange = {},
+                    onCaptionDesignChange = {},
+                    onMediaCaptured = { _, _, _ -> },
+                    onCaptureError = {},
+                    onDiscard = {},
+                    onSend = { _, _ -> },
+                    forcedCaptionEditing = true
+                )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        capture("theme-system-caption-bar", hostView)
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.LIGHT }
+        composeTestRule.waitForIdle()
+        capture("theme-light-caption-bar", hostView)
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.DARK }
+        composeTestRule.waitForIdle()
+        capture("theme-dark-caption-bar", hostView)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun adjustSheetAcrossAppearanceModes() {
+        var mode by mutableStateOf(AppearanceMode.SYSTEM)
+        composeTestRule.setContent {
+            KithTheme(mode, PaletteStyle.PASTEL_PURPLE) {
+                PhotoAdjustSheet(
+                    hueDegrees = 35f,
+                    exposureEv = 0.5f,
+                    onUpdate = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        captureSheet("theme-system-adjust-sheet")
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.LIGHT }
+        composeTestRule.waitForIdle()
+        captureSheet("theme-light-adjust-sheet")
+
+        composeTestRule.runOnUiThread { mode = AppearanceMode.DARK }
+        composeTestRule.waitForIdle()
+        captureSheet("theme-dark-adjust-sheet")
+    }
+
+    private fun captureSheet(name: String) {
+        val view = ShadowDialog.getLatestDialog()?.window?.decorView
+        capture(name, view)
     }
 
     @Test
