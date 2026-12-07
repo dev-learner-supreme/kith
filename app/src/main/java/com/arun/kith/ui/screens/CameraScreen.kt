@@ -10,6 +10,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.FocusMeteringAction
@@ -116,6 +117,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -710,9 +712,11 @@ fun CameraScreen(
                         editable = true,
                         onStartEditing = { localCaptionEditing = true },
                         onDone = {
-                            localCaptionEditing = false
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
+                            if (localCaptionEditing || forcedCaptionEditing == true) {
+                                localCaptionEditing = false
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
                         },
                         onCaptionChange = onCaptionChange,
                         onDesignChange = onCaptionDesignChange,
@@ -897,14 +901,20 @@ fun CameraScreen(
         } else {
             val controlsHeight by animateDpAsState(
                 targetValue = if (captionEditing) 0.dp else 48.dp,
-                animationSpec = KithMotion.spatial(),
+                animationSpec = KithMotion.page(),
                 label = "kith-caption-controls-height"
+            )
+            val controlsAlpha by animateFloatAsState(
+                targetValue = if (captionEditing) 0f else 1f,
+                animationSpec = KithMotion.effects(),
+                label = "kith-caption-controls-alpha"
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(controlsHeight)
-                    .clipToBounds(),
+                    .clipToBounds()
+                    .graphicsLayer { alpha = controlsAlpha },
                 contentAlignment = Alignment.BottomCenter
             ) {
             Row(
