@@ -216,4 +216,46 @@ class AuthAndInboxFixesTest {
         assertThat(submitted).containsExactly("KITH-EUKXNX")
         composeTestRule.onNodeWithText("No allowlisted friend found for KITH-EUKXNX").assertExists()
     }
+
+    @Test
+    fun openedInboxSnapLeavesTheQueueAndEmptyStateAppears() {
+        val me = KithUser("uid_me", "Arun", "arun@example.com", "KITH-4829")
+        var incoming by mutableStateOf(
+            SnapItem(
+                id = "snap_open_me",
+                senderUid = "uid_tanya",
+                senderName = "Tanya",
+                recipientUids = listOf("uid_me"),
+                mediaType = SnapMediaType.DUAL_PHOTO,
+                createdAtEpochMs = 1_700_000_000_000L,
+                viewedByMe = false
+            )
+        )
+
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.LIGHT, PaletteStyle.PASTEL_PURPLE) {
+                InboxScreen(
+                    currentUser = me,
+                    snaps = listOf(incoming),
+                    activeSnapId = null,
+                    activeSnapDecode = null,
+                    isDecodingSnap = false,
+                    onOpenSnap = {},
+                    onCloseSnap = {},
+                    onRetryDecrypt = {},
+                    onSnapBack = { _, _ -> },
+                    onSetReaction = { _, _ -> }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Tanya").assertIsDisplayed()
+        composeTestRule.onNodeWithText("No snaps waiting").assertDoesNotExist()
+
+        composeTestRule.runOnUiThread { incoming = incoming.copy(viewedByMe = true) }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Tanya").assertDoesNotExist()
+        composeTestRule.onNodeWithText("No snaps waiting").assertIsDisplayed()
+    }
 }

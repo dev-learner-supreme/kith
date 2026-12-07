@@ -93,7 +93,9 @@ fun InboxScreen(
     onSetReaction: (snapId: String, badge: String?) -> Unit,
     onFindFriends: () -> Unit = {}
 ) {
-    val incomingSnaps = snaps.filter { it.senderUid != currentUser.uid }
+    // The inbox is a queue of unopened snaps. Once a snap is viewed it moves out
+    // of the inbox and stays available in Memories.
+    val incomingSnaps = snaps.filter { it.senderUid != currentUser.uid && !it.viewedByMe }
     val activeSnap = snaps.firstOrNull { it.id == activeSnapId }
 
     Column(
