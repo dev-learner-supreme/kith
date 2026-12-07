@@ -1091,6 +1091,40 @@ class KithVisualAuditTest {
     }
 
     @Test
+    fun pipToggleOnlyExistsForPhotoMode() {
+        var media by mutableStateOf(SnapMediaType.DUAL_PHOTO)
+        composeTestRule.setContent {
+            KithTheme(AppearanceMode.LIGHT, PaletteStyle.PASTEL_PURPLE) {
+                CameraScreen(
+                    draft = CameraDraftState(mediaType = media),
+                    friends = emptyList(),
+                    groups = emptyList(),
+                    driveConnected = true,
+                    onOpenDriveSettings = {},
+                    onMediaTypeChange = {},
+                    onToggleCamera = {},
+                    onTogglePipCorner = {},
+                    onConcurrentSupportDetected = {},
+                    onCaptionChange = {},
+                    onCaptionDesignChange = {},
+                    onMediaCaptured = { _, _, _ -> },
+                    onCaptureError = {},
+                    onDiscard = {},
+                    onSend = { _, _ -> },
+                    captureMode = CaptureMode.BOTH,
+                    onCaptureModeChange = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("PiP").assertIsDisplayed()
+
+        composeTestRule.runOnUiThread { media = SnapMediaType.VIDEO_PIP }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("PiP").assertDoesNotExist()
+    }
+
+    @Test
     fun settingsSheetCanBeClosed() {
         val repo = newRepository()
         composeTestRule.setContent {

@@ -305,7 +305,11 @@ fun CameraScreen(
     onSetPrimaryFront: (Boolean) -> Unit = {},
     onUpdatePhotoAdjustments: (hueDegrees: Float, exposureEv: Float) -> Unit = { _, _ -> }
 ) {
-    val includeFrontCamera = captureMode == CaptureMode.BOTH
+    // Front-camera PiP is a photo feature. Video mode showed the chip but never
+    // previewed or reliably recorded a PiP, so the control is hidden there and
+    // the capture stays single-camera.
+    val pipSupported = draft.mediaType == SnapMediaType.DUAL_PHOTO
+    val includeFrontCamera = captureMode == CaptureMode.BOTH && pipSupported
     val selfieOn = includeFrontCamera
     val effectivePrimaryFront = if (includeFrontCamera) {
         draft.primaryFront
@@ -815,7 +819,7 @@ fun CameraScreen(
         }
 
         // Controls row
-        if (draft.capturedBytes == null) {
+        if (draft.capturedBytes == null && pipSupported) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
