@@ -1,5 +1,12 @@
 package com.arun.kith.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +60,7 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.arun.kith.data.model.AuthState
 import com.arun.kith.data.prefs.AppIconOption
 import com.arun.kith.ui.AppIconBadge
+import com.arun.kith.ui.KithMotion
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
@@ -134,42 +142,53 @@ fun AuthGateScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateContentSize(animationSpec = KithMotion.page())
                                 .padding(horizontal = 22.dp, vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            when (authState) {
-                                AuthState.Loading -> LoadingContent()
-                                is AuthState.InviteRequired -> InviteRequiredContent(
-                                    email = authState.email,
-                                    inviteCodeInput = inviteCodeInput,
-                                    isRedeeming = isRedeemingInvite,
-                                    onInviteCodeChange = { inviteCodeInput = it },
-                                    onRedeem = {
-                                        if (!isRedeemingInvite) {
-                                            isRedeemingInvite = true
-                                            onRedeemInviteCode(inviteCodeInput)
-                                        }
-                                    },
-                                    onSignOut = onSignOut
-                                )
-                                is AuthState.Offline -> OfflineContent(
-                                    email = authState.email,
-                                    onRetry = onRetry,
-                                    onSignOut = onSignOut
-                                )
-                                AuthState.SignedOut, is AuthState.Ready -> SignInContent(
-                                    isFirebaseConfigured = isFirebaseConfigured,
-                                    context = context,
-                                    resources = resources,
-                                    scope = scope,
-                                    onGoogleIdToken = onGoogleIdToken,
-                                    onError = { localError = it }
-                                )
+                            Crossfade(
+                                targetState = authState,
+                                animationSpec = KithMotion.effects(),
+                                label = "kith-auth-card-state"
+                            ) { cardState ->
+                                when (cardState) {
+                                    AuthState.Loading -> LoadingContent()
+                                    is AuthState.InviteRequired -> InviteRequiredContent(
+                                        email = cardState.email,
+                                        inviteCodeInput = inviteCodeInput,
+                                        isRedeeming = isRedeemingInvite,
+                                        onInviteCodeChange = { inviteCodeInput = it },
+                                        onRedeem = {
+                                            if (!isRedeemingInvite) {
+                                                isRedeemingInvite = true
+                                                onRedeemInviteCode(inviteCodeInput)
+                                            }
+                                        },
+                                        onSignOut = onSignOut
+                                    )
+                                    is AuthState.Offline -> OfflineContent(
+                                        email = cardState.email,
+                                        onRetry = onRetry,
+                                        onSignOut = onSignOut
+                                    )
+                                    AuthState.SignedOut, is AuthState.Ready -> SignInContent(
+                                        isFirebaseConfigured = isFirebaseConfigured,
+                                        context = context,
+                                        resources = resources,
+                                        scope = scope,
+                                        onGoogleIdToken = onGoogleIdToken,
+                                        onError = { localError = it }
+                                    )
+                                }
                             }
 
-                            if (!errorText.isNullOrBlank()) {
-                                AuthError(errorText)
+                            AnimatedVisibility(
+                                visible = !errorText.isNullOrBlank(),
+                                enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+                                exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+                            ) {
+                                AuthError(errorText.orEmpty())
                             }
                         }
                     }

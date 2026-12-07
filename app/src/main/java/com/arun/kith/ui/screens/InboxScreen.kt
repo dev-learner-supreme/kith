@@ -1,5 +1,12 @@
 package com.arun.kith.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,6 +75,7 @@ import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.ui.KithMotion
 import com.arun.kith.ui.media.DecryptedMediaView
 import com.arun.kith.ui.rememberKithHaptics
 
@@ -104,41 +112,47 @@ fun InboxScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        if (incomingSnaps.isEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text("No snaps waiting", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Open the Camera tab to send a dual photo or 3s clip.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onFindFriends,
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text("Find friends")
+        Crossfade(
+            targetState = incomingSnaps.isEmpty(),
+            animationSpec = KithMotion.page(),
+            label = "kith-inbox-empty-list"
+        ) { isEmpty ->
+            if (isEmpty) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text("No snaps waiting", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Open the Camera tab to send a dual photo or 3s clip.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onFindFriends,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Text("Find friends")
+                        }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(incomingSnaps, key = { it.id }) { snap ->
-                    SnapInboxCard(
-                        snap = snap,
-                        onClick = { onOpenSnap(snap.id) }
-                    )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(incomingSnaps, key = { it.id }) { snap ->
+                        SnapInboxCard(
+                            snap = snap,
+                            onClick = { onOpenSnap(snap.id) }
+                        )
+                    }
                 }
             }
         }
@@ -166,6 +180,15 @@ private fun SnapInboxCard(
     onClick: () -> Unit
 ) {
     val haptics = rememberKithHaptics()
+    val cardBorderColor by animateColorAsState(
+        targetValue = if (!snap.viewedByMe) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outline
+        },
+        animationSpec = KithMotion.effects(),
+        label = "kith-inbox-card-border"
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -175,14 +198,7 @@ private fun SnapInboxCard(
             },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (!snap.viewedByMe) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            }
-        )
+        border = BorderStroke(width = 1.dp, color = cardBorderColor)
     ) {
         Row(
             modifier = Modifier
@@ -205,10 +221,14 @@ private fun SnapInboxCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
-                if (!snap.viewedByMe) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !snap.viewedByMe,
+                    enter = scaleIn(KithMotion.spatial()) + fadeIn(KithMotion.effects()),
+                    exit = scaleOut(KithMotion.effects()) + fadeOut(KithMotion.effects()),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
                             .size(11.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary)
@@ -425,11 +445,16 @@ private fun SnapViewerDialog(
                     }
                 }
 
-                if (!hideOverlays) {
+                AnimatedVisibility(
+                    visible = !hideOverlays,
+                    enter = fadeIn(KithMotion.effects()),
+                    exit = fadeOut(KithMotion.effects()),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -462,60 +487,65 @@ private fun SnapViewerDialog(
                             Icon(Icons.Rounded.Close, contentDescription = "Close")
                         }
                     }
+                }
 
-                    if (!isOwnSnap) {
-                        Column(
+                AnimatedVisibility(
+                    visible = !hideOverlays && !isOwnSnap,
+                    enter = fadeIn(KithMotion.effects()),
+                    exit = fadeOut(KithMotion.effects()),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                reactionOptions.forEach { option ->
-                                    val selected = KithReactions.matches(snap.reactionBadge, option)
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            haptics.selection()
-                                            onSelectReaction(if (selected) null else option.symbol)
-                                        },
-                                        label = {
-                                            Text(
-                                                text = option.symbol,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        },
-                                        modifier = Modifier.semantics {
-                                            contentDescription = option.label
-                                        }
-                                    )
-                                }
+                            reactionOptions.forEach { option ->
+                                val selected = KithReactions.matches(snap.reactionBadge, option)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        haptics.selection()
+                                        onSelectReaction(if (selected) null else option.symbol)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = option.symbol,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = option.label
+                                    }
+                                )
                             }
+                        }
 
-                            Button(
-                                onClick = {
-                                    haptics.selection()
-                                    onSnapBack(selectedReaction)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                        Button(
+                            onClick = {
+                                haptics.selection()
+                                onSnapBack(selectedReaction)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Snap Back to ${snap.senderName}")
+                            if (selectedReaction != null) {
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Snap Back to ${snap.senderName}")
-                                if (selectedReaction != null) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = selectedReaction,
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                }
+                                Text(
+                                    text = selectedReaction,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                             }
                         }
                     }

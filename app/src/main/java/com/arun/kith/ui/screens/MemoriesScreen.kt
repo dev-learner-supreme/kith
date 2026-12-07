@@ -17,8 +17,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.window.Dialog
@@ -291,7 +295,11 @@ fun MemoriesScreen(
             )
         }
 
-        if (segment == MemoriesSegment.GROUPS) {
+        AnimatedVisibility(
+            visible = segment == MemoriesSegment.GROUPS,
+            enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+            exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+        ) {
             OutlinedButton(
                 onClick = { showCreateGroupDialog = true },
                 modifier = Modifier
@@ -423,9 +431,23 @@ private fun SegmentTab(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberKithHaptics()
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = KithMotion.effects(),
+        label = "kith-segment-bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = KithMotion.effects(),
+        label = "kith-segment-text"
+    )
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        color = containerColor,
         modifier = modifier
             .height(48.dp)
             .clickable {
@@ -438,11 +460,7 @@ private fun SegmentTab(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                color = contentColor
             )
         }
     }
@@ -1156,16 +1174,23 @@ private fun ManageFriendsSheet(
                     ) {
                         Text("Generate Invite Code")
                     }
-                    if (!generatedInviteCode.isNullOrBlank()) {
+                    AnimatedVisibility(
+                        visible = !generatedInviteCode.isNullOrBlank(),
+                        enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+                        exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Kith invite code", generatedInviteCode))
+                                cm?.setPrimaryClip(
+                                    ClipData.newPlainText("Kith invite code", generatedInviteCode.orEmpty())
+                                )
                                 copiedInvite = true
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text(if (copiedInvite) "Copied $generatedInviteCode" else "Copy $generatedInviteCode")
+                            val codeText = generatedInviteCode.orEmpty()
+                            Text(if (copiedInvite) "Copied $codeText" else "Copy $codeText")
                         }
                     }
                 }
@@ -1197,13 +1222,18 @@ private fun ManageFriendsSheet(
                 }
             }
 
-            if (!statusMessage.isNullOrBlank()) {
-                val isError = statusMessage.contains("could not", ignoreCase = true) ||
-                    statusMessage.contains("cannot", ignoreCase = true) ||
-                    statusMessage.contains("no allowlisted", ignoreCase = true) ||
-                    statusMessage.contains("permission", ignoreCase = true) ||
-                    statusMessage.contains("invalid", ignoreCase = true) ||
-                    statusMessage.contains("fail", ignoreCase = true)
+            AnimatedVisibility(
+                visible = !statusMessage.isNullOrBlank(),
+                enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+                exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+            ) {
+                val msg = statusMessage.orEmpty()
+                val isError = msg.contains("could not", ignoreCase = true) ||
+                    msg.contains("cannot", ignoreCase = true) ||
+                    msg.contains("no allowlisted", ignoreCase = true) ||
+                    msg.contains("permission", ignoreCase = true) ||
+                    msg.contains("invalid", ignoreCase = true) ||
+                    msg.contains("fail", ignoreCase = true)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (isError) {
@@ -1214,7 +1244,7 @@ private fun ManageFriendsSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = statusMessage,
+                        text = msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) {
                             MaterialTheme.colorScheme.onErrorContainer

@@ -9,10 +9,18 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -112,6 +120,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -388,7 +397,11 @@ fun CameraScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!driveConnected) {
+        AnimatedVisibility(
+            visible = !driveConnected,
+            enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+            exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+        ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -426,7 +439,11 @@ fun CameraScreen(
             }
         }
 
-        if (draft.capturedBytes == null) {
+        AnimatedVisibility(
+            visible = draft.capturedBytes == null,
+            enter = expandVertically(KithMotion.page()) + fadeIn(KithMotion.effects()),
+            exit = shrinkVertically(KithMotion.page()) + fadeOut(KithMotion.effects())
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -635,14 +652,26 @@ fun CameraScreen(
                 draft.concurrentDualSupported == true &&
                 draft.mediaType == SnapMediaType.DUAL_PHOTO
 
-            if (showReactionOverlay || showLivePip) {
+            val pipHorizontalBias by animateFloatAsState(
+                targetValue = if (draft.pipCorner == PipCorner.TOP_LEFT) -1f else 1f,
+                animationSpec = KithMotion.spatial(),
+                label = "kith-pip-corner-bias"
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showReactionOverlay || showLivePip,
+                enter = fadeIn(KithMotion.effects()) + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = KithMotion.spatial()
+                ),
+                exit = fadeOut(KithMotion.effects()),
+                modifier = Modifier
+                    .align(BiasAlignment(pipHorizontalBias, -1f))
+                    .padding(14.dp)
+                    .fillMaxWidth(0.28f)
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(
-                            if (draft.pipCorner == PipCorner.TOP_LEFT) Alignment.TopStart else Alignment.TopEnd
-                        )
-                        .padding(14.dp)
-                        .fillMaxWidth(0.28f)
+                        .fillMaxWidth()
                         .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF11111A))
@@ -677,6 +706,10 @@ fun CameraScreen(
                 val density = LocalDensity.current
                 val ringSizeDp = 56.dp
                 val ringSizePx = with(density) { ringSizeDp.toPx() }
+                val focusScale = remember(activeFocus.id) { Animatable(1.22f) }
+                LaunchedEffect(activeFocus.id) {
+                    focusScale.animateTo(1f, animationSpec = KithMotion.spatial())
+                }
                 val (ringX, ringY) = focusRingTopLeftPx(
                     tapX = activeFocus.x,
                     tapY = activeFocus.y,
@@ -688,11 +721,19 @@ fun CameraScreen(
                     modifier = Modifier
                         .offset { IntOffset(ringX, ringY) }
                         .size(ringSizeDp)
+                        .graphicsLayer {
+                            scaleX = focusScale.value
+                            scaleY = focusScale.value
+                        }
                         .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
                 )
             }
 
-            if (isCapturingDual) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isCapturingDual,
+                enter = fadeIn(KithMotion.effects()),
+                exit = fadeOut(KithMotion.effects())
+            ) {
                 Surface(
                     color = Color(0xAA000000),
                     modifier = Modifier.fillMaxSize()
@@ -711,10 +752,16 @@ fun CameraScreen(
                 }
             }
 
-            if (isRecording3s) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isRecording3s,
+                enter = fadeIn(KithMotion.effects()),
+                exit = fadeOut(KithMotion.effects()),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(16.dp)
                 ) {
@@ -1346,9 +1393,25 @@ private fun ModePill(
     enabled: Boolean = true
 ) {
     val haptics = rememberKithHaptics()
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = KithMotion.effects(),
+        label = "kith-mode-pill-bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            selected -> MaterialTheme.colorScheme.onPrimary.copy(
+                alpha = if (enabled) 1f else 0.72f
+            )
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = KithMotion.effects(),
+        label = "kith-mode-pill-text"
+    )
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        color = containerColor,
         modifier = modifier
             .height(48.dp)
             .clickable(enabled = enabled) {
@@ -1364,13 +1427,7 @@ private fun ModePill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = when {
-                    selected -> MaterialTheme.colorScheme.onPrimary.copy(
-                        alpha = if (enabled) 1f else 0.72f
-                    )
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                color = contentColor
             )
         }
     }
