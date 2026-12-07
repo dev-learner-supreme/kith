@@ -3,28 +3,33 @@ package com.arun.kith.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,23 +39,32 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -58,6 +72,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,18 +93,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arun.kith.BuildConfig
@@ -102,11 +127,20 @@ import com.arun.kith.data.model.KithDomainRules
 import com.arun.kith.data.model.KithReactions
 import com.arun.kith.data.model.KithUser
 import com.arun.kith.data.model.MemoryBubble
+import com.arun.kith.data.model.SnapDecodeResult
+import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
 import com.arun.kith.ui.AppIconBadge
 import com.arun.kith.ui.MemoriesSegment
+import com.arun.kith.ui.MemoryTileState
+import com.arun.kith.ui.MemoryTileStatus
 import com.arun.kith.ui.KithMotion
+import com.arun.kith.ui.media.DecryptedMediaView
 import com.arun.kith.ui.rememberKithHaptics
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.arun.kith.ui.theme.AppearanceMode
 import com.arun.kith.ui.theme.PaletteStyle
 import com.arun.kith.update.ReleaseManifest
@@ -149,7 +183,16 @@ fun MemoriesScreen(
     onSetHapticsEnabled: (Boolean) -> Unit,
     onCheckForUpdate: () -> Unit,
     onInstallUpdate: (Context, ReleaseManifest) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    tileStates: Map<String, MemoryTileState> = emptyMap(),
+    thumbnailLookup: (String) -> Bitmap? = { null },
+    decodedLookup: (String) -> SnapDecodeResult.Ready? = { null },
+    fullBitmapLookup: (String) -> Bitmap? = { null },
+    onBitmapDecoded: (String, Bitmap) -> Unit = { _, _ -> },
+    activeMemorySnapId: String? = null,
+    onOpenMemorySnap: ((String?) -> Unit)? = null,
+    onLoadPagerSnap: (suspend (SnapItem) -> SnapDecodeResult)? = null,
+    onUnlockSnap: (suspend (SnapItem, String) -> SnapDecodeResult)? = null
 ) {
     var showFriendsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -157,14 +200,35 @@ fun MemoriesScreen(
     var showCreateGroupDialog by remember { mutableStateOf(false) }
 
     val selectedBubble = (friendBubbles + groupBubbles).firstOrNull { it.id == selectedBubbleId }
-    BackHandler(enabled = selectedBubble != null) { onOpenBubble(null) }
+    BackHandler(enabled = selectedBubble != null && activeMemorySnapId == null) { onOpenBubble(null) }
 
     if (selectedBubble != null) {
         MemoryBubbleDetailView(
             bubble = selectedBubble,
+            tileStates = tileStates,
+            thumbnailLookup = thumbnailLookup,
             onBack = { onOpenBubble(null) },
-            onOpenSnap = onOpenSnap
+            onOpenTile = { snapId ->
+                if (onOpenMemorySnap != null) {
+                    onOpenMemorySnap(snapId)
+                } else {
+                    onOpenSnap(snapId)
+                }
+            },
+            onUnlockSnap = onUnlockSnap
         )
+        if (activeMemorySnapId != null && selectedBubble.snaps.isNotEmpty()) {
+            MemoryGalleryViewerDialog(
+                snaps = selectedBubble.snaps,
+                initialSnapId = activeMemorySnapId,
+                decodedLookup = decodedLookup,
+                fullBitmapLookup = fullBitmapLookup,
+                onBitmapDecoded = onBitmapDecoded,
+                onLoadPagerSnap = onLoadPagerSnap,
+                onUnlockSnap = onUnlockSnap,
+                onDismiss = { onOpenMemorySnap?.invoke(null) }
+            )
+        }
         return
     }
 
@@ -459,13 +523,27 @@ private fun MemoryBubbleCard(
 @Composable
 private fun MemoryBubbleDetailView(
     bubble: MemoryBubble,
+    tileStates: Map<String, MemoryTileState>,
+    thumbnailLookup: (String) -> Bitmap?,
     onBack: () -> Unit,
-    onOpenSnap: (String) -> Unit
+    onOpenTile: (String) -> Unit,
+    onUnlockSnap: (suspend (SnapItem, String) -> SnapDecodeResult)?
 ) {
+    val scope = rememberCoroutineScope()
+    var unlockTargetSnap by remember { mutableStateOf<SnapItem?>(null) }
+    var unlockPassphrase by remember { mutableStateOf("") }
+    var unlockBusy by remember { mutableStateOf(false) }
+    var unlockError by remember { mutableStateOf<String?>(null) }
+    var errorDetailSnap by remember { mutableStateOf<Pair<SnapItem, String>?>(null) }
+
+    val dayGroups = remember(bubble.snaps) {
+        groupSnapsByDayLabel(bubble.snaps)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -484,10 +562,10 @@ private fun MemoryBubbleDetailView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = bubble.participantNames.joinToString(", "),
+                    text = "${bubble.snapCount} ${if (bubble.snapCount == 1) "moment" else "moments"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -507,72 +585,501 @@ private fun MemoryBubbleDetailView(
                 )
             }
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(bubble.snaps, key = { it.id }) { snap ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenSnap(snap.id) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                dayGroups.forEach { (dayLabel, daySnaps) ->
+                    item(
+                        key = "hdr_$dayLabel",
+                        span = { GridItemSpan(maxLineSpan) }
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(snap.senderName, style = MaterialTheme.typography.titleMedium)
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (reactionEmoji != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
-                                        ) {
-                                            Text(
-                                                text = reactionEmoji,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                        Text(
+                            text = dayLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp)
+                        )
+                    }
+                    items(daySnaps, key = { it.id }) { snap ->
+                        val tile = tileStates[snap.id]
+                        val thumb = remember(tile?.version, snap.id) { thumbnailLookup(snap.id) }
+                        MemoryPhotoTile(
+                            snap = snap,
+                            tile = tile,
+                            thumbnail = thumb,
+                            onClick = {
+                                when (tile?.status) {
+                                    MemoryTileStatus.LOCKED -> {
+                                        if (onUnlockSnap != null) {
+                                            unlockPassphrase = ""
+                                            unlockError = null
+                                            unlockTargetSnap = snap
+                                        } else {
+                                            onOpenTile(snap.id)
                                         }
                                     }
-                                    Text(
-                                        text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) {
-                                            "3s clip (${"%.1fs".format(snap.durationMs / 1000f)})"
-                                        } else {
-                                            "Dual photo"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    MemoryTileStatus.ERROR -> {
+                                        errorDetailSnap = snap to (tile.errorMessage ?: "Unavailable")
+                                    }
+                                    else -> onOpenTile(snap.id)
                                 }
                             }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val targetToUnlock = unlockTargetSnap
+    if (targetToUnlock != null && onUnlockSnap != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!unlockBusy) unlockTargetSnap = null
+            },
+            title = { Text("Unlock snaps from ${targetToUnlock.senderName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Saved locally in Android Keystore and unlocks all snaps from this friend.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = unlockPassphrase,
+                        onValueChange = {
+                            unlockPassphrase = it
+                            unlockError = null
+                        },
+                        singleLine = true,
+                        label = { Text("Friend password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (unlockError != null) {
+                        Text(
+                            text = unlockError.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = unlockPassphrase.isNotBlank() && !unlockBusy,
+                    onClick = {
+                        scope.launch {
+                            unlockBusy = true
+                            when (val res = onUnlockSnap(targetToUnlock, unlockPassphrase)) {
+                                is SnapDecodeResult.Ready -> {
+                                    unlockTargetSnap = null
+                                }
+                                is SnapDecodeResult.PassphraseRequired -> {
+                                    unlockError = "Incorrect password. Try again."
+                                }
+                                is SnapDecodeResult.Error -> {
+                                    unlockError = res.message
+                                }
+                            }
+                            unlockBusy = false
+                        }
+                    }
+                ) {
+                    Text(if (unlockBusy) "Unlocking..." else "Unlock")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !unlockBusy,
+                    onClick = { unlockTargetSnap = null }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val errored = errorDetailSnap
+    if (errored != null) {
+        AlertDialog(
+            onDismissRequest = { errorDetailSnap = null },
+            title = { Text("Could not load snap") },
+            text = { Text(errored.second) },
+            confirmButton = {
+                TextButton(onClick = { errorDetailSnap = null }) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MemoryPhotoTile(
+    snap: SnapItem,
+    tile: MemoryTileState?,
+    thumbnail: Bitmap?,
+    onClick: () -> Unit
+) {
+    val reactionEmoji = KithReactions.displaySymbol(snap.reactionBadge)
+    val tileCaption = tile?.caption?.takeIf { it.isNotBlank() } ?: snap.caption
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(3f / 4f)
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "Memory photo from ${snap.senderName}" }
+    ) {
+        when {
+            thumbnail != null -> {
+                Image(
+                    bitmap = thumbnail.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            tile?.status == MemoryTileStatus.LOCKED -> {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = "Locked",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Unlock",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            tile?.status == MemoryTileStatus.ERROR -> {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.BrokenImage,
+                        contentDescription = "Unavailable",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            tile?.status == MemoryTileStatus.LOADING -> {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(20.dp)
+                )
+            }
+            else -> {
+                Text(
+                    text = if (snap.mediaType == SnapMediaType.VIDEO_PIP) "3s clip" else "Dual photo",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+        }
+
+        if (tileCaption.isNotBlank() && thumbnail != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0x99000000))
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = tileCaption,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (reactionEmoji != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xAA11111A),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = reactionEmoji,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        if (snap.mediaType == SnapMediaType.VIDEO_PIP) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xAA11111A),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "%.1fs".format(snap.durationMs / 1000f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryGalleryViewerDialog(
+    snaps: List<SnapItem>,
+    initialSnapId: String,
+    decodedLookup: (String) -> SnapDecodeResult.Ready?,
+    fullBitmapLookup: (String) -> Bitmap?,
+    onBitmapDecoded: (String, Bitmap) -> Unit,
+    onLoadPagerSnap: (suspend (SnapItem) -> SnapDecodeResult)?,
+    onUnlockSnap: (suspend (SnapItem, String) -> SnapDecodeResult)?,
+    onDismiss: () -> Unit
+) {
+    val startIndex = remember(snaps, initialSnapId) {
+        snaps.indexOfFirst { it.id == initialSnapId }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = startIndex) { snaps.size }
+    var hideOverlays by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { hideOverlays = true },
+                        onPress = {
+                            tryAwaitRelease()
+                            hideOverlays = false
+                        }
+                    )
+                },
+            color = Color(0xFF0A0C0E),
+            contentColor = Color.White
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .imePadding()
+                    .padding(16.dp)
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val pageSnap = snaps[page]
+                    val cachedReady = decodedLookup(pageSnap.id)
+                    var unlockedOverride by remember(pageSnap.id) { mutableStateOf<SnapDecodeResult?>(null) }
+                    val loaded by produceState<SnapDecodeResult?>(
+                        initialValue = cachedReady,
+                        pageSnap.id
+                    ) {
+                        if (cachedReady != null) {
+                            value = cachedReady
+                        } else if (onLoadPagerSnap != null) {
+                            value = onLoadPagerSnap(pageSnap)
+                        }
+                    }
+                    val currentDecode = unlockedOverride ?: loaded
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (currentDecode) {
+                            null -> {
+                                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                            }
+                            is SnapDecodeResult.PassphraseRequired -> {
+                                var promptPw by remember(pageSnap.id) { mutableStateOf("") }
+                                Card(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Enter password from ${pageSnap.senderName}",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        OutlinedTextField(
+                                            value = promptPw,
+                                            onValueChange = { promptPw = it },
+                                            singleLine = true,
+                                            label = { Text("Friend password") },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        val scope = rememberCoroutineScope()
+                                        Button(
+                                            enabled = promptPw.isNotBlank() && onUnlockSnap != null,
+                                            onClick = {
+                                                scope.launch {
+                                                    unlockedOverride = onUnlockSnap?.invoke(pageSnap, promptPw)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                                        ) {
+                                            Text("Unlock")
+                                        }
+                                    }
+                                }
+                            }
+                            is SnapDecodeResult.Error -> {
+                                Text(
+                                    text = currentDecode.message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.align(Alignment.Center)
+                                )
+                            }
+                            is SnapDecodeResult.Ready -> {
+                                val captionText = currentDecode.caption.takeIf { it.isNotBlank() }
+                                    ?: pageSnap.caption
+                                DecryptedMediaView(
+                                    snapId = pageSnap.id,
+                                    decoded = currentDecode,
+                                    caption = captionText,
+                                    captionDesign = currentDecode.captionDesign,
+                                    hideOverlays = hideOverlays,
+                                    isActive = (pagerState.currentPage == page),
+                                    fullBitmapLookup = fullBitmapLookup,
+                                    onBitmapDecoded = onBitmapDecoded,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !hideOverlays,
+                    enter = fadeIn(KithMotion.effects()),
+                    exit = fadeOut(KithMotion.effects()),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
+                    val activeSnap = snaps[pagerState.currentPage.coerceIn(0, snaps.lastIndex)]
+                    val activeReaction = KithReactions.displaySymbol(activeSnap.reactionBadge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = KithDomainRules.formatHumanDate(snap.createdAtEpochMs),
+                                text = activeSnap.senderName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${KithDomainRules.formatHumanDate(activeSnap.createdAtEpochMs)}  •  ${pagerState.currentPage + 1}/${snaps.size}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (snap.caption.isNotBlank()) {
-                                Text(snap.caption, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (activeReaction != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.padding(end = 4.dp)
+                            ) {
+                                Text(
+                                    text = activeReaction,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
                             }
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close")
                         }
                     }
                 }
             }
         }
     }
+}
+
+internal fun groupSnapsByDayLabel(
+    snaps: List<SnapItem>,
+    nowEpochMs: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault()
+): List<Pair<String, List<SnapItem>>> {
+    if (snaps.isEmpty()) return emptyList()
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
+    val yesterday = today.minusDays(1)
+    val sameYearFormatter = DateTimeFormatter.ofPattern("MMM d")
+    val fullFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy")
+
+    val grouped = LinkedHashMap<String, MutableList<SnapItem>>()
+    for (snap in snaps) {
+        val date = Instant.ofEpochMilli(snap.createdAtEpochMs).atZone(zoneId).toLocalDate()
+        val label = when (date) {
+            today -> "Today"
+            yesterday -> "Yesterday"
+            else -> if (date.year == today.year) {
+                date.format(sameYearFormatter)
+            } else {
+                date.format(fullFormatter)
+            }
+        }
+        grouped.getOrPut(label) { mutableListOf() }.add(snap)
+    }
+    return grouped.entries.map { (k, v) -> k to v.toList() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

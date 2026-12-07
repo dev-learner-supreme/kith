@@ -97,6 +97,8 @@ interface KithRepository {
         overridePassphrase: String? = null
     ): SnapDecodeResult
 
+    fun hasCachedSnap(snapId: String): Boolean = false
+
     suspend fun markSnapViewed(snapId: String)
     suspend fun setReactionBadge(snapId: String, badge: String?)
 }
@@ -548,6 +550,8 @@ class InMemoryKithRepository(
         )
     }
 
+    override fun hasCachedSnap(snapId: String): Boolean = true
+
     override suspend fun markSnapViewed(snapId: String) {
         _snaps.update { list ->
             list.map { if (it.id == snapId) it.copy(viewedByMe = true) else it }
@@ -625,6 +629,7 @@ class FirebaseKithRepository(
     private val viewedSnapIds = ConcurrentHashMap.newKeySet<String>()
     private val checkedKeyReadSnapIds = ConcurrentHashMap.newKeySet<String>()
     private val reportedKeyReadCodes = ConcurrentHashMap.newKeySet<String>()
+    private val loadMutexBySnap = ConcurrentHashMap<String, Mutex>()
 
     private val listenerManager = ListenerSessionManager(
         scope = scope,
@@ -1195,33 +1200,45 @@ class FirebaseKithRepository(
         )
     }
 
+    override fun hasCachedSnap(snapId: String): Boolean = snapCache.contains(snapId)
+
     override suspend fun loadSnapMedia(
         snap: SnapItem,
         overridePassphrase: String?
     ): SnapDecodeResult = withContext(Dispatchers.IO) {
-        readCachedSnap(snap)?.let { return@withContext it }
+        val snapMutex = loadMutexBySnap.computeIfAbsent(snap.id) { Mutex() }
+        snapMutex.withLock {
+            loadSnapMediaInternal(snap, overridePassphrase)
+        }
+    }
+
+    private suspend fun loadSnapMediaInternal(
+        snap: SnapItem,
+        overridePassphrase: String?
+    ): SnapDecodeResult {
+        readCachedSnap(snap)?.let { return it }
 
         val user = (authState.value as? AuthState.Ready)?.user
-            ?: return@withContext SnapDecodeResult.Error("Not signed in")
+            ?: return SnapDecodeResult.Error("Not signed in")
 
         if (snap.driveFileId.isBlank()) {
-            return@withContext SnapDecodeResult.Error("Snap has no Drive file reference")
+            return SnapDecodeResult.Error("Snap has no Drive file reference")
         }
 
         val passphrase = overridePassphrase?.trim()?.takeIf { it.isNotEmpty() }
             ?: vault.getPassphrase(snap.senderUid)?.passphrase
-            ?: return@withContext SnapDecodeResult.PassphraseRequired
+            ?: return SnapDecodeResult.PassphraseRequired
 
         val keyDoc = runCatching {
             firestore.collection("snaps").document(snap.id)
                 .collection("keys").document(user.uid)
                 .get().await()
         }.getOrElse {
-            return@withContext SnapDecodeResult.Error("Failed to fetch decryption envelope")
+            return SnapDecodeResult.Error("Failed to fetch decryption envelope")
         }
 
         if (!keyDoc.exists()) {
-            return@withContext SnapDecodeResult.Error("No decryption key found for this account")
+            return SnapDecodeResult.Error("No decryption key found for this account")
         }
 
         val envelope = KithEnvelopeCrypto.WrappedKeyEnvelope(
@@ -1233,15 +1250,15 @@ class FirebaseKithRepository(
         )
 
         val encryptedBlob = driveClient.downloadEncryptedBlob(snap.driveFileId).getOrElse { err ->
-            return@withContext SnapDecodeResult.Error(err.message ?: "Drive download failed")
+            return SnapDecodeResult.Error(err.message ?: "Drive download failed")
         }
 
         val decryptedZip = try {
             crypto.decryptSnapBundle(encryptedBlob, envelope, passphrase)
         } catch (_: AEADBadTagException) {
-            return@withContext SnapDecodeResult.PassphraseRequired
+            return SnapDecodeResult.PassphraseRequired
         } catch (err: Throwable) {
-            return@withContext SnapDecodeResult.Error(err.message ?: "Decryption failed")
+            return SnapDecodeResult.Error(err.message ?: "Decryption failed")
         }
 
         // Persist working passphrase in local Keystore vault for this sender.
@@ -1253,8 +1270,12 @@ class FirebaseKithRepository(
         }
 
         cacheDecryptedSnap(snap.id, decryptedZip)
+        return decodeBundleZip(snap, decryptedZip)
+    }
+
+    private fun decodeBundleZip(snap: SnapItem, decryptedZip: ByteArray): SnapDecodeResult {
         val decoded = SnapBundleCodec.unpack(decryptedZip)
-        SnapDecodeResult.Ready(
+        return SnapDecodeResult.Ready(
             mediaType = runCatching { SnapMediaType.valueOf(decoded.manifest.mediaType) }
                 .getOrDefault(snap.mediaType),
             primaryBytes = decoded.primaryMediaBytes,

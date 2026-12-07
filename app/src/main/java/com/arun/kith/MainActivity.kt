@@ -437,7 +437,16 @@ fun KithRoot(
                                 viewModel.downloadUpdate(context, manifest)
                             },
                             onSignOut = viewModel::signOut,
-                            onSetHapticsEnabled = viewModel::setHapticsEnabled
+                            onSetHapticsEnabled = viewModel::setHapticsEnabled,
+                            tileStates = uiState.bubbleTileStates,
+                            thumbnailLookup = viewModel::getMemoryThumbnail,
+                            decodedLookup = viewModel::getCachedDecodedSnap,
+                            fullBitmapLookup = viewModel::getFullMemoryBitmap,
+                            onBitmapDecoded = viewModel::putFullMemoryBitmap,
+                            activeMemorySnapId = uiState.activeMemorySnapId,
+                            onOpenMemorySnap = viewModel::openMemorySnapViewer,
+                            onLoadPagerSnap = viewModel::loadSnapForPager,
+                            onUnlockSnap = viewModel::unlockMemorySnap
                         )
                     }
                 }
