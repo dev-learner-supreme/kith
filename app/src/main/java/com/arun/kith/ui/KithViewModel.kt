@@ -1,6 +1,7 @@
 package com.arun.kith.ui
 
 import android.content.Context
+
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -19,6 +20,7 @@ import com.arun.kith.data.model.PipCorner
 import com.arun.kith.data.model.SnapDecodeResult
 import com.arun.kith.data.model.SnapItem
 import com.arun.kith.data.model.SnapMediaType
+import com.arun.kith.data.export.MemoryExporter
 import com.arun.kith.data.outbox.PendingSend
 import com.arun.kith.data.repository.KithRepository
 import com.arun.kith.data.repository.SyncHealth
@@ -118,7 +120,8 @@ class KithViewModel(
     private val updater: GitHubReleaseUpdater = GitHubReleaseUpdater(),
     private val updateChecker: suspend (String, Int) -> UpdateCheckResult =
         { url, code -> updater.checkForUpdate(url, code) },
-    private val mediaCache: SnapMediaCache = SnapMediaCache()
+    private val mediaCache: SnapMediaCache = SnapMediaCache(),
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private var autoUpdateCheckStarted = false
@@ -346,6 +349,39 @@ class KithViewModel(
                 )
             }
             state.copy(bubbleTileStates = state.bubbleTileStates + (snap.id to nextTile))
+        }
+    }
+
+    fun exportMemories(uri: android.net.Uri) {
+        val context = appContext ?: return
+        val currentSnaps = snaps.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Exporting ${currentSnaps.size} moments...") }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Could not open the export file")
+                    stream.use { MemoryExporter.write(repository, currentSnaps, it) }
+                }
+            }
+            result.fold(
+                onSuccess = { export ->
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = buildString {
+                                append("Exported ${export.exported} moments")
+                                if (export.skipped > 0) append(", skipped ${export.skipped}")
+                            }
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    Diagnostics.recordCaughtError("export", err)
+                    _uiState.update {
+                        it.copy(statusMessage = err.message ?: "Export failed")
+                    }
+                }
+            )
         }
     }
 
@@ -974,11 +1010,12 @@ class KithViewModel(
 
     class Factory(
         private val repository: KithRepository,
-        private val themePreferences: ThemePreferences? = null
+        private val themePreferences: ThemePreferences? = null,
+        private val appContext: Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return KithViewModel(repository, themePreferences) as T
+            return KithViewModel(repository, themePreferences, appContext = appContext) as T
         }
     }
 }

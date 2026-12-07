@@ -150,7 +150,7 @@ fun KithRoot(
         mutableStateOf(updatePreferences.skippedVersionCode())
     }
     val viewModel: KithViewModel = viewModel(
-        factory = KithViewModel.Factory(repository, themePreferences)
+        factory = KithViewModel.Factory(repository, themePreferences, context.applicationContext)
     )
     LaunchedEffect(Unit) {
         if (captureMode == CaptureMode.FRONT) {
